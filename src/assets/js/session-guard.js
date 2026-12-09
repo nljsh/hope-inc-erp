@@ -2278,7 +2278,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
 
     const wrapEl = document.getElementById('rep-table-wrap');
-    let query = supabaseClient.from('audit_log').select('*').order('audit_at', { ascending: false }).limit(100);
+    let query = supabaseClient.from('audit_log').select('*').order('action_at', { ascending: false }).limit(100);
     if (reportState.tableFilter !== 'ALL') {
       query = query.eq('table_name', reportState.tableFilter);
     }
@@ -2707,6 +2707,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (moduleTitle) moduleTitle.innerHTML = cfg.title;
       if (panelHeading) panelHeading.textContent = cfg.panel;
       if (panelTag) panelTag.textContent = cfg.tag;
+      window.dispatchEvent(new CustomEvent('hope:module-changed', { detail: { module: key } }));
       await loadModuleRows(key);
     });
   });
