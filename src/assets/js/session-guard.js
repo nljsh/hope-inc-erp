@@ -11,11 +11,11 @@ const MODULE_CONFIG = {
   },
   customers: {
     title: 'Customer <em>Lifecycles.</em>',
-    panel: 'Customer Registry',
-    tag: 'CUSTOMER_ACTIVE',
-    desc: 'Active customer accounts from customer_active (COD, 30D, 45D payment terms).',
-    source: 'customer_active',
-    columns: ['custno', 'custname', 'payterm', 'address', 'stamp'],
+    panel: 'Customer Registry & Lifecycle Actions',
+    tag: 'CUSTOMER',
+    desc: 'Manage customer records with search, payment-term filter, create/edit form, and soft delete/restore.',
+    source: 'customer',
+    columns: ['custno', 'custname', 'address', 'payterm', 'is_deleted', 'stamp'],
   },
   products: {
     title: 'Product <em>Catalog.</em>',
@@ -169,6 +169,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   } catch (_) {}
 
   const currentRole = normalizeRole(permState.role);
+  const userRightsSet = new Set((permState.rights || []).map((r) => String(r).trim().toLowerCase()));
+
+  function hasCustomerRight(action) {
+    if (currentRole === 'superadmin' || currentRole === 'admin') return true;
+    if (!userRightsSet.size) return true;
+    return (
+      userRightsSet.has(`customers.${action}`) ||
+      userRightsSet.has(`customer.${action}`) ||
+      userRightsSet.has(`customers.*`)
+    );
+  }
+
   window.currentUser = {
     email: activeEmail,
     role: currentRole,
@@ -223,6 +235,378 @@ document.addEventListener('DOMContentLoaded', async () => {
   Object.entries(kpiTileByModule).forEach(([mod, card]) => {
     if (card) card.style.display = permState.allowedModules.includes(mod) ? '' : 'none';
   });
+
+  async function refreshCustomerKpi() {
+    const kpiEl = document.getElementById('kpi-customers');
+    if (kpiEl) {
+      kpiEl.textContent = String(await fetchCount(supabaseClient, 'customer_active'));
+    }
+  }
+
+  function openCustomerFormModal(existingCustomer = null) {
+    const isEdit = Boolean(existingCustomer && existingCustomer.custno);
+    if (isEdit && !hasCustomerRight('edit')) return;
+    if (!isEdit && !hasCustomerRight('add')) return;
+
+    document.getElementById('customer-form-overlay')?.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'customer-form-overlay';
+    overlay.style.cssText =
+      'position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+
+    const modal = document.createElement('div');
+    modal.style.cssText =
+      'width:100%;max-width:520px;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
+
+    const currentPayterm = (existingCustomer?.payterm || 'COD').toUpperCase();
+
+    modal.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+        <div>
+          <h3 style="margin:0;font-size:1.05rem;">${isEdit ? 'Edit Customer' : 'Add Customer'}</h3>
+          <p style="margin:0.2rem 0 0;font-size:0.78rem;color:#9CA3AF;">Table: public.customer (custno, custname, address, payterm)</p>
+        </div>
+        <button type="button" id="cust-modal-close" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.25rem 0.6rem;cursor:pointer;">✕</button>
+      </div>
+      <form id="cust-crud-form" style="display:grid;gap:0.8rem;">
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Customer No. (custno) *</label>
+          <input type="text" id="cust-input-no" required maxlength="30" value="${escapeHtml(existingCustomer?.custno || '')}" ${isEdit ? 'readonly' : ''} placeholder="e.g. CUST-001" style="width:100%;box-sizing:border-box;padding:0.5rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;${isEdit ? 'opacity:0.7;' : ''}" />
+        </div>
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Customer Name (custname) *</label>
+          <input type="text" id="cust-input-name" required maxlength="150" value="${escapeHtml(existingCustomer?.custname || '')}" placeholder="e.g. Hope Trading Corp." style="width:100%;box-sizing:border-box;padding:0.5rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;" />
+        </div>
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Address (address)</label>
+          <input type="text" id="cust-input-addr" maxlength="255" value="${escapeHtml(existingCustomer?.address || '')}" placeholder="e.g. Sta. Rosa, Laguna" style="width:100%;box-sizing:border-box;padding:0.5rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;" />
+        </div>
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Payment Term (payterm)</label>
+          <select id="cust-input-term" style="width:100%;box-sizing:border-box;padding:0.5rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;">
+            <option value="COD" ${currentPayterm === 'COD' ? 'selected' : ''}>COD</option>
+            <option value="30D" ${currentPayterm === '30D' ? 'selected' : ''}>30D</option>
+            <option value="45D" ${currentPayterm === '45D' ? 'selected' : ''}>45D</option>
+          </select>
+        </div>
+        <div id="cust-form-msg" style="font-size:0.8rem;min-height:18px;color:#FCA5A5;"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:0.25rem;">
+          <button type="button" id="cust-form-cancel" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #374151;background:transparent;color:#E5E7EB;cursor:pointer;">Cancel</button>
+          <button type="submit" id="cust-form-submit" style="padding:0.45rem 1rem;border-radius:6px;border:1px solid #059669;background:#047857;color:#ECFDF5;font-weight:500;cursor:pointer;">${isEdit ? 'Save Changes' : 'Create Customer'}</button>
+        </div>
+      </form>
+    `;
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+
+    const closeModal = () => overlay.remove();
+    modal.querySelector('#cust-modal-close').addEventListener('click', closeModal);
+    modal.querySelector('#cust-form-cancel').addEventListener('click', closeModal);
+
+    modal.querySelector('#cust-crud-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const msgEl = modal.querySelector('#cust-form-msg');
+      const submitBtn = modal.querySelector('#cust-form-submit');
+
+      const custno = modal.querySelector('#cust-input-no').value.trim();
+      const custname = modal.querySelector('#cust-input-name').value.trim();
+      const address = modal.querySelector('#cust-input-addr').value.trim() || null;
+      const payterm = modal.querySelector('#cust-input-term').value.trim() || null;
+
+      if (!custno || !custname) {
+        msgEl.textContent = 'Customer No. and Customer Name are required.';
+        return;
+      }
+
+      submitBtn.disabled = true;
+      msgEl.style.color = '#9CA3AF';
+      msgEl.textContent = isEdit ? 'Updating customer...' : 'Saving customer...';
+
+      const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+
+      let opError = null;
+      if (isEdit) {
+        const { error } = await supabaseClient
+          .from('customer')
+          .update({
+            custname,
+            address,
+            payterm,
+            ...(canViewStampForRole(currentRole) ? { stamp: stampValue } : {}),
+          })
+          .eq('custno', existingCustomer.custno);
+        opError = error;
+      } else {
+        const { error } = await supabaseClient.from('customer').insert({
+          custno,
+          custname,
+          address,
+          payterm,
+          is_deleted: false,
+          stamp: stampValue,
+        });
+        opError = error;
+      }
+
+      if (opError) {
+        msgEl.style.color = '#FCA5A5';
+        msgEl.textContent = opError.message || 'Failed to save customer.';
+        submitBtn.disabled = false;
+        return;
+      }
+
+      closeModal();
+      await refreshCustomerKpi();
+      await renderCustomerModule();
+    });
+  }
+
+  let customerState = {
+    search: '',
+    payterm: 'ALL',
+    lifecycle: 'active',
+  };
+
+  async function renderCustomerModule() {
+    if (!hasCustomerRight('view')) {
+      panelDescription.textContent = 'Access denied: Missing customers.view permission.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    if (!supabaseClient) {
+      panelDescription.textContent = 'Supabase client not initialized.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    const canAdd = hasCustomerRight('add');
+    const canEdit = hasCustomerRight('edit');
+    const canDelete = hasCustomerRight('delete');
+    const canRestore = hasCustomerRight('restore');
+    const showStamp = canViewStampForRole(currentRole);
+
+    panelDescription.textContent =
+      'Search, filter by payment term or lifecycle status, create/edit accounts, and soft-delete or restore records.';
+
+    tableContainer.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
+          <input id="cust-search-input" type="search" value="${escapeHtml(customerState.search)}" placeholder="Search custno, name, or address..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
+          <select id="cust-term-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="ALL" ${customerState.payterm === 'ALL' ? 'selected' : ''}>All Terms</option>
+            <option value="COD" ${customerState.payterm === 'COD' ? 'selected' : ''}>COD</option>
+            <option value="30D" ${customerState.payterm === '30D' ? 'selected' : ''}>30D</option>
+            <option value="45D" ${customerState.payterm === '45D' ? 'selected' : ''}>45D</option>
+          </select>
+          <select id="cust-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="active" ${customerState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
+            <option value="deleted" ${customerState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
+            <option value="all" ${customerState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:0.5rem;align-items:center;">
+          <span id="cust-action-status" style="font-size:0.78rem;color:#6EE7B7;"></span>
+          ${
+            canAdd
+              ? '<button type="button" id="cust-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Customer</button>'
+              : ''
+          }
+        </div>
+      </div>
+      <div id="cust-table-wrap"><p class="ledger-empty-copy">Loading customers...</p></div>
+    `;
+
+    const wrapEl = document.getElementById('cust-table-wrap');
+    const statusEl = document.getElementById('cust-action-status');
+
+    let query = supabaseClient.from('customer').select('*').order('custno', { ascending: true }).limit(100);
+    if (customerState.lifecycle === 'active') {
+      query = query.eq('is_deleted', false);
+    } else if (customerState.lifecycle === 'deleted') {
+      query = query.eq('is_deleted', true);
+    }
+    if (customerState.payterm !== 'ALL') {
+      query = query.eq('payterm', customerState.payterm);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading customers: ${escapeHtml(error.message)}</p>`;
+      return;
+    }
+
+    const termNeedle = customerState.search.trim().toLowerCase();
+    const filteredRows = (data || []).filter((row) => {
+      if (!termNeedle) return true;
+      return (
+        String(row.custno || '').toLowerCase().includes(termNeedle) ||
+        String(row.custname || '').toLowerCase().includes(termNeedle) ||
+        String(row.address || '').toLowerCase().includes(termNeedle)
+      );
+    });
+
+    const showActionsCol = canEdit || canDelete || canRestore;
+
+    const headers = [
+      'CUSTNO',
+      'CUSTNAME',
+      'ADDRESS',
+      'PAYTERM',
+      'STATUS',
+      ...(showStamp ? ['STAMP'] : []),
+      ...(showActionsCol ? ['ACTIONS'] : []),
+    ];
+
+    const ths = headers
+      .map(
+        (h) =>
+          `<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">${escapeHtml(h)}</th>`
+      )
+      .join('');
+
+    const trs = filteredRows
+      .map((row) => {
+        const isDeleted = Boolean(row.is_deleted);
+        const statusBadge = isDeleted
+          ? '<span style="padding:0.15rem 0.45rem;border-radius:4px;font-size:0.72rem;background:#451A1A;color:#FCA5A5;">DELETED</span>'
+          : '<span style="padding:0.15rem 0.45rem;border-radius:4px;font-size:0.72rem;background:#064E3B;color:#6EE7B7;">ACTIVE</span>';
+
+        const actionButtons = [];
+        if (canEdit && !isDeleted) {
+          actionButtons.push(
+            `<button type="button" class="cust-edit-btn" data-custno="${escapeHtml(row.custno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>`
+          );
+        }
+        if (canDelete && !isDeleted) {
+          actionButtons.push(
+            `<button type="button" class="cust-delete-btn" data-custno="${escapeHtml(row.custno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>`
+          );
+        }
+        if (canRestore && isDeleted) {
+          actionButtons.push(
+            `<button type="button" class="cust-restore-btn" data-custno="${escapeHtml(row.custno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #065F46;background:#064E3B;color:#A7F3D0;cursor:pointer;">Restore</button>`
+          );
+        }
+
+        return `
+          <tr>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.custno)}</td>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.custname)}</td>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.address || '')}</td>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.payterm || '')}</td>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${statusBadge}</td>
+            ${
+              showStamp
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.stamp || '')}</td>`
+                : ''
+            }
+            ${
+              showActionsCol
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;"><div style="display:flex;gap:0.35rem;flex-wrap:wrap;">${actionButtons.join('') || '<span style="color:#6B7280;font-size:0.75rem;">—</span>'}</div></td>`
+                : ''
+            }
+          </tr>
+        `;
+      })
+      .join('');
+
+    wrapEl.innerHTML = `
+      <table style="width:100%;border-collapse:collapse;">
+        <thead><tr>${ths}</tr></thead>
+        <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching customer records found.</td></tr>`}</tbody>
+      </table>
+    `;
+
+    const rowByCustno = new Map((data || []).map((r) => [String(r.custno), r]));
+
+    document.getElementById('cust-search-input')?.addEventListener('input', (e) => {
+      customerState.search = e.target.value;
+      renderCustomerModule();
+    });
+
+    document.getElementById('cust-term-filter')?.addEventListener('change', (e) => {
+      customerState.payterm = e.target.value;
+      renderCustomerModule();
+    });
+
+    document.getElementById('cust-status-filter')?.addEventListener('change', (e) => {
+      customerState.lifecycle = e.target.value;
+      renderCustomerModule();
+    });
+
+    document.getElementById('cust-add-btn')?.addEventListener('click', () => {
+      openCustomerFormModal(null);
+    });
+
+    wrapEl.querySelectorAll('.cust-edit-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rec = rowByCustno.get(btn.dataset.custno);
+        if (rec) openCustomerFormModal(rec);
+      });
+    });
+
+    wrapEl.querySelectorAll('.cust-delete-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const custno = btn.dataset.custno;
+        if (!window.confirm(`Soft-delete customer ${custno}?`)) return;
+        const { error: delErr } = await supabaseClient
+          .from('customer')
+          .update({
+            is_deleted: true,
+            stamp: `${activeEmail} @ ${new Date().toISOString()}`,
+          })
+          .eq('custno', custno);
+
+        if (delErr) {
+          if (statusEl) {
+            statusEl.style.color = '#FCA5A5';
+            statusEl.textContent = delErr.message || 'Soft delete failed.';
+          }
+          return;
+        }
+
+        await refreshCustomerKpi();
+        await renderCustomerModule();
+        const updatedStatusEl = document.getElementById('cust-action-status');
+        if (updatedStatusEl) {
+          updatedStatusEl.style.color = '#FCA5A5';
+          updatedStatusEl.textContent = `Soft-deleted ${custno}.`;
+        }
+      });
+    });
+
+    wrapEl.querySelectorAll('.cust-restore-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const custno = btn.dataset.custno;
+        const { error: resErr } = await supabaseClient
+          .from('customer')
+          .update({
+            is_deleted: false,
+            stamp: `${activeEmail} @ ${new Date().toISOString()}`,
+          })
+          .eq('custno', custno);
+
+        if (resErr) {
+          if (statusEl) {
+            statusEl.style.color = '#FCA5A5';
+            statusEl.textContent = resErr.message || 'Restore failed.';
+          }
+          return;
+        }
+
+        await refreshCustomerKpi();
+        await renderCustomerModule();
+        const updatedStatusEl = document.getElementById('cust-action-status');
+        if (updatedStatusEl) {
+          updatedStatusEl.style.color = '#6EE7B7';
+          updatedStatusEl.textContent = `Restored ${custno}.`;
+        }
+      });
+    });
+  }
 
   function openRightsDialog(user, currentRights, modulesCatalog) {
     document.getElementById('rights-modal-overlay')?.remove();
@@ -534,6 +918,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function loadModuleRows(moduleKey) {
     if (moduleKey === 'users') {
       await renderUserManagement();
+      return;
+    }
+
+    if (moduleKey === 'customers') {
+      await renderCustomerModule();
       return;
     }
 

@@ -1,10 +1,97 @@
 export class RightsDialog {
-  constructor({ apiBase = '/api/rights', onSaved = null } = {}) {
+  constructor({ apiBase = '/api/rights', onSaved = null, onNotify = null } = {}) {
     this.apiBase = apiBase;
     this.onSaved = onSaved;
+    this.onNotify = onNotify;
     this.currentUserId = null;
+    this.targetUser = null;
     this.modules = [];
     this.backdropEl = null;
+    this.statusBoxEl = null;
+    this.saveBtnEl = null;
+    this._toastTimer = null;
+  }
+
+  ensureToastElement() {
+    let toast = document.getElementById('hope-rights-save-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'hope-rights-save-toast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      toast.style.cssText = [
+        'position:fixed',
+        'right:20px',
+        'bottom:20px',
+        'z-index:100000',
+        'max-width:440px',
+        'padding:12px 16px',
+        'border-radius:8px',
+        'font-size:13.5px',
+        'font-weight:500',
+        'box-shadow:0 12px 28px rgba(0,0,0,0.35)',
+        'display:none',
+        'transition:opacity 0.2s ease',
+      ].join(';');
+      document.body.appendChild(toast);
+    }
+    return toast;
+  }
+
+  showToast(message, variant = 'success') {
+    if (typeof this.onNotify === 'function') {
+      this.onNotify({ message, variant, user: this.targetUser, userId: this.currentUserId });
+    }
+
+    const toast = this.ensureToastElement();
+    toast.textContent = message;
+
+    if (variant === 'error') {
+      toast.style.background = '#7f1d1d';
+      toast.style.color = '#fef2f2';
+      toast.style.border = '1px solid #ef4444';
+    } else if (variant === 'info') {
+      toast.style.background = '#1e3a8a';
+      toast.style.color = '#eff6ff';
+      toast.style.border = '1px solid #60a5fa';
+    } else {
+      toast.style.background = '#064e3b';
+      toast.style.color = '#ecfdf5';
+      toast.style.border = '1px solid #10b981';
+    }
+
+    toast.style.display = 'block';
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      toast.style.display = 'none';
+    }, 4500);
+  }
+
+  setStatusMessage(message, variant = 'info') {
+    if (!this.statusBoxEl) return;
+
+    if (!message) {
+      this.statusBoxEl.textContent = '';
+      this.statusBoxEl.style.display = 'none';
+      return;
+    }
+
+    this.statusBoxEl.textContent = message;
+    this.statusBoxEl.style.display = 'block';
+
+    if (variant === 'error') {
+      this.statusBoxEl.style.background = '#fef2f2';
+      this.statusBoxEl.style.color = '#b91c1c';
+      this.statusBoxEl.style.border = '1px solid #fca5a5';
+    } else if (variant === 'success') {
+      this.statusBoxEl.style.background = '#ecfdf5';
+      this.statusBoxEl.style.color = '#065f46';
+      this.statusBoxEl.style.border = '1px solid #6ee7b7';
+    } else {
+      this.statusBoxEl.style.background = '#eff6ff';
+      this.statusBoxEl.style.color = '#1e40af';
+      this.statusBoxEl.style.border = '1px solid #93c5fd';
+    }
   }
 
   async open(userId, actorHeaders = {}) {
@@ -22,6 +109,7 @@ export class RightsDialog {
       throw new Error(data.error || 'Failed to load rights matrix');
     }
 
+    this.targetUser = data.user || null;
     this.modules = data.modules || [];
     this.render(data.user);
   }
@@ -31,6 +119,8 @@ export class RightsDialog {
       this.backdropEl.parentNode.removeChild(this.backdropEl);
     }
     this.backdropEl = null;
+    this.statusBoxEl = null;
+    this.saveBtnEl = null;
   }
 
   setAllRights(granted) {
@@ -91,6 +181,14 @@ export class RightsDialog {
 
   async save() {
     const payload = this.collectPayload();
+    const grantedCount = payload.rights.filter((r) => r.granted).length;
+    const userLabel =
+      this.targetUser?.email ||
+      [this.targetUser?.first_name, this.targetUser?.last_name].filter(Boolean).join(' ') ||
+      `User #${this.currentUserId}`;
+
+    this.setStatusMessage(`Saving ${grantedCount} active right(s) for ${userLabel}...`, 'info');
+
     const res = await fetch(`${this.apiBase}/users/${encodeURIComponent(this.currentUserId)}`, {
       method: 'PUT',
       headers: {
@@ -103,15 +201,30 @@ export class RightsDialog {
     if (!res.ok || !data.ok) {
       throw new Error(data.error || 'Failed to save rights');
     }
+
+    const timeSaved = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const confirmMsg = `Rights saved for ${userLabel} (${grantedCount} active) at ${timeSaved}.`;
+
+    this.setStatusMessage(confirmMsg, 'success');
+    this.showToast(confirmMsg, 'success');
+
     if (typeof this.onSaved === 'function') {
       this.onSaved(data);
     }
+
+    // Ipakita sandali ang green confirmation sa loob ng modal bago isara
+    await new Promise((resolve) => setTimeout(resolve, 650));
     this.close();
     return data;
   }
 
   render(targetUser) {
     this.close();
+    this.targetUser = targetUser || null;
 
     const backdrop = document.createElement('div');
     backdrop.className = 'hope-rights-backdrop';
@@ -131,7 +244,7 @@ export class RightsDialog {
       <div>
         <h2 style="margin:0;font-size:18px;">Assign User Rights</h2>
         <p style="margin:4px 0 0;font-size:13px;color:#4b5563;">
-          ${targetUser.first_name || ''} ${targetUser.last_name || ''} (${targetUser.email}) — Role: <strong>${targetUser.role_code}</strong>
+          ${targetUser?.first_name || ''} ${targetUser?.last_name || ''} (${targetUser?.email || ''}) — Role: <strong>${targetUser?.role_code || 'user'}</strong>
         </p>
       </div>
     `;
@@ -210,8 +323,11 @@ export class RightsDialog {
       listContainer.appendChild(card);
     }
 
-    const errorBox = document.createElement('div');
-    errorBox.style.cssText = 'color:#b91c1c;font-size:13px;min-height:18px;margin-top:12px;';
+    const statusBox = document.createElement('div');
+    statusBox.setAttribute('role', 'status');
+    statusBox.setAttribute('aria-live', 'polite');
+    statusBox.style.cssText =
+      'display:none;font-size:13px;font-weight:500;padding:10px 12px;border-radius:6px;margin-top:12px;';
 
     const footer = document.createElement('div');
     footer.style.cssText =
@@ -226,13 +342,21 @@ export class RightsDialog {
     saveBtn.type = 'button';
     saveBtn.textContent = 'Save Rights';
     saveBtn.addEventListener('click', async () => {
+      const originalLabel = saveBtn.textContent;
       saveBtn.disabled = true;
-      errorBox.textContent = '';
+      cancelBtn.disabled = true;
+      saveBtn.textContent = 'Saving...';
+      this.setStatusMessage('', 'info');
+
       try {
         await this.save();
       } catch (err) {
-        errorBox.textContent = err.message;
+        const errMsg = err?.message || 'Failed to save rights';
+        this.setStatusMessage(errMsg, 'error');
+        this.showToast(errMsg, 'error');
         saveBtn.disabled = false;
+        cancelBtn.disabled = false;
+        saveBtn.textContent = originalLabel;
       }
     });
 
@@ -242,12 +366,14 @@ export class RightsDialog {
     dialog.appendChild(header);
     dialog.appendChild(toolbar);
     dialog.appendChild(listContainer);
-    dialog.appendChild(errorBox);
+    dialog.appendChild(statusBox);
     dialog.appendChild(footer);
     backdrop.appendChild(dialog);
     document.body.appendChild(backdrop);
 
     this.backdropEl = backdrop;
+    this.statusBoxEl = statusBox;
+    this.saveBtnEl = saveBtn;
     this.syncDomState();
   }
 }
