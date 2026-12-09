@@ -1402,10 +1402,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const canViewJh = hasJobHistoryRight();
     const canEditJh = hasEmployeeRight('edit') || hasEmployeeRight('add');
 
-    document.getElementById('jobhist-modal-overlay')?.remove();
+    document.getElementById('jobhistory-modal-overlay')?.remove();
 
     const overlay = document.createElement('div');
-    overlay.id = 'jobhist-modal-overlay';
+    overlay.id = 'jobhistory-modal-overlay';
     overlay.style.cssText =
       'position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
 
@@ -1455,7 +1455,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     async function loadJobHistory() {
-      const { data, error } = await safeSelectTable(supabaseClient, 'jobhist', (q) =>
+      const { data, error } = await safeSelectTable(supabaseClient, 'jobhistory', (q) =>
         q.eq('empno', empRow.empno).order('effdate', { ascending: false })
       );
 
@@ -1501,7 +1501,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           const deptVal = r.deptcode ?? r.deptno ?? '';
           const jobVal = r.jobcode ?? r.jobno ?? '';
           const salVal = r.salary ?? r.payrate ?? null;
-          const key = r.jobhist_id ?? r.id ?? `${r.empno}__${r.effdate}__${idx}`;
+          const key = r.jobhistory_id ?? r.jobhist_id ?? r.id ?? `${r.empno}__${r.effdate}__${idx}`;
           return `
             <tr>
               <td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#E5E7EB;">${escapeHtml(r.effdate || '')}</td>
@@ -1539,13 +1539,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const rowMap = new Map();
       activeRows.forEach((r, idx) => {
-        const k = r.jobhist_id ?? r.id ?? `${r.empno}__${r.effdate}__${idx}`;
+        const k = r.jobhistory_id ?? r.jobhist_id ?? r.id ?? `${r.empno}__${r.effdate}__${idx}`;
         rowMap.set(String(k), r);
       });
 
       function matchJhQuery(q, rec) {
+        if (rec.jobhistory_id !== undefined && rec.jobhistory_id !== null) return q.eq('jobhistory_id', rec.jobhistory_id);
         if (rec.jobhist_id !== undefined && rec.jobhist_id !== null) return q.eq('jobhist_id', rec.jobhist_id);
         if (rec.id !== undefined && rec.id !== null) return q.eq('id', rec.id);
+        if (rec.jobcode) return q.eq('empno', rec.empno).eq('jobcode', rec.jobcode).eq('effdate', rec.effdate);
         return q.eq('empno', rec.empno).eq('effdate', rec.effdate);
       }
 
@@ -1558,15 +1560,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         const salary = salRaw !== '' ? Number(salRaw) : null;
 
         if (!effdate) return;
-        const duplicateEff = activeRows.some((r) => String(r.effdate) === String(effdate));
+        const duplicateEff = activeRows.some(
+          (r) => String(r.effdate) === String(effdate) && String(r.jobcode || '') === String(jobVal || '')
+        );
         if (duplicateEff) {
           msgEl.style.color = '#FCA5A5';
-          msgEl.textContent = `Duplicate effective date (${effdate}) is not allowed for the same employee.`;
+          msgEl.textContent = `Duplicate job history entry (${effdate}) is not allowed for this employee.`;
           return;
         }
 
         const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
-        const { error: insErr } = await supabaseClient.from('jobhist').insert({
+        const { error: insErr } = await supabaseClient.from('jobhistory').insert({
           empno: empRow.empno,
           effdate,
           deptcode: deptVal,
@@ -1602,7 +1606,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: updErr } = await matchJhQuery(
-            supabaseClient.from('jobhist').update({ salary: nextSal, stamp: stampValue }),
+            supabaseClient.from('jobhistory').update({ salary: nextSal, stamp: stampValue }),
             rec
           );
           if (updErr) {
@@ -1624,7 +1628,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!window.confirm(`Delete job history entry effective ${rec.effdate}?`)) return;
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: delErr } = await matchJhQuery(
-            supabaseClient.from('jobhist').update({ is_deleted: true, stamp: stampValue }),
+            supabaseClient.from('jobhistory').update({ is_deleted: true, stamp: stampValue }),
             rec
           );
           if (delErr) {
@@ -2165,7 +2169,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       query,
       safeSelectTable(supabaseClient, 'department'),
       safeSelectTable(supabaseClient, 'job'),
-      canViewJh ? safeSelectTable(supabaseClient, 'jobhist', (q) => q.order('effdate', { ascending: false })) : Promise.resolve({ data: [] }),
+      canViewJh ? safeSelectTable(supabaseClient, 'jobhistory', (q) => q.order('effdate', { ascending: false })) : Promise.resolve({ data: [] }),
     ]);
 
     if (error) {
@@ -3370,11 +3374,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!hasJobHistoryRight()) {
         wrapEl.innerHTML = '<p class="ledger-empty-copy">Access denied: Missing View Job History right.</p>';
       } else {
-        const { data: jh } = await safeSelectTable(supabaseClient, 'jobhist', (q) => q.order('effdate', { ascending: false }));
+        const { data: jh } = await safeSelectTable(supabaseClient, 'jobhistory', (q) => q.order('effdate', { ascending: false }));
         reportCols = ['empno', 'effdate', 'deptcode', 'jobcode', 'salary'];
         reportRows = (jh || [])
           .filter((r) => !r.is_deleted)
-          .filter((r) => (!reportState.dateFrom || String(r.effdate || '') >= reportState.dateFrom) && (!reportState.dateTo || String(r.effdate || '') <= reportState.dateTo))
+          .filter(
+            (r) =>
+              (!reportState.dateFrom || String(r.effdate || '') >= reportState.dateFrom) &&
+              (!reportState.dateTo || String(r.effdate || '') <= reportState.dateTo)
+          )
           .map((r) => ({
             empno: r.empno,
             effdate: r.effdate || '',
