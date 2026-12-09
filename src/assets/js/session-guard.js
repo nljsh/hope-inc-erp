@@ -1,4 +1,4 @@
-﻿import { supabaseClient } from '../../config/supabaseClient.js';
+﻿import { getSupabaseClient } from '../../config/supabaseClient.js';
 
 const MODULE_CONFIG = {
   overview: {
@@ -120,9 +120,9 @@ function renderTable(container, rows, columns, role = 'user') {
   `;
 }
 
-async function fetchCount(table) {
-  if (!supabaseClient) return '--';
-  const { count, error } = await supabaseClient.from(table).select('*', { count: 'exact', head: true });
+async function fetchCount(client, table) {
+  if (!client) return '--';
+  const { count, error } = await client.from(table).select('*', { count: 'exact', head: true });
   if (error) return '0';
   return count ?? 0;
 }
@@ -137,6 +137,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const panelDescription = document.getElementById('panel-description');
   const tableContainer = document.getElementById('data-table-container');
 
+  const supabaseClient = await getSupabaseClient();
+
   let activeEmail = null;
   if (supabaseClient) {
     const { data } = await supabaseClient.auth.getSession();
@@ -148,7 +150,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     return;
   }
 
-  // Fetch effective role, rights, and allowed modules from server (S1-DEV-08)
   let permState = {
     role: 'user',
     rights: [],
@@ -184,7 +185,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     operatorBadge.textContent = `${activeEmail.toUpperCase()} · ${currentRole.toUpperCase()}`;
   }
 
-  // Add Users & Reports nav buttons if allowed
   if (sidebarNav) {
     if (permState.allowedModules.includes('reports') && !sidebarNav.querySelector('[data-module="reports"]')) {
       const btn = document.createElement('button');
@@ -204,7 +204,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Filter sidebar buttons and KPI tiles by allowedModules (S1-DEV-08)
   const allNavButtons = Array.from(document.querySelectorAll('.sidebar-link'));
   allNavButtons.forEach((btn) => {
     const mod = btn.dataset.module;
@@ -225,7 +224,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (card) card.style.display = permState.allowedModules.includes(mod) ? '' : 'none';
   });
 
-  // Rights Dialog Modal (S1-DEV-07)
   function openRightsDialog(user, currentRights, modulesCatalog) {
     document.getElementById('rights-modal-overlay')?.remove();
     const selected = new Set(currentRights || []);
@@ -364,7 +362,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // User Management View (S1-DEV-05 & S1-DEV-06)
   async function renderUserManagement() {
     if (!permState.canManageUsers) {
       panelDescription.textContent = 'Access denied: User Management requires Admin or Superadmin role.';
@@ -542,7 +539,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const cfg = MODULE_CONFIG[moduleKey] || MODULE_CONFIG.overview;
 
-    // Do not query or render audit_log for standard user accounts
     if (moduleKey === 'overview' && currentRole === 'user') {
       if (panelHeading) panelHeading.textContent = 'Workspace Summary';
       if (panelTag) panelTag.textContent = 'USER_VIEW';
@@ -570,12 +566,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderTable(tableContainer, data, cfg.columns, currentRole);
   }
 
-  // Populate KPI cards for visible modules
   const [custCount, prodCount, empCount, salesCount] = await Promise.all([
-    fetchCount('customer_active'),
-    fetchCount('product_active'),
-    fetchCount('employee_active'),
-    fetchCount('sales'),
+    fetchCount(supabaseClient, 'customer_active'),
+    fetchCount(supabaseClient, 'product_active'),
+    fetchCount(supabaseClient, 'employee_active'),
+    fetchCount(supabaseClient, 'sales'),
   ]);
 
   const kpiMap = {
