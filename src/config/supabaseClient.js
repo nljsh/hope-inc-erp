@@ -1,8 +1,4 @@
-﻿import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-let clientPromise = null;
-
-async function resolveSupabaseConfig() {
+﻿async function resolveSupabaseConfig() {
   let supabaseUrl =
     window.__ENV__?.SUPABASE_URL ||
     window.__SUPABASE_URL__ ||
@@ -11,18 +7,6 @@ async function resolveSupabaseConfig() {
     window.__ENV__?.SUPABASE_ANON_KEY ||
     window.__SUPABASE_ANON_KEY__ ||
     '';
-
-  if (!supabaseUrl || !supabaseAnonKey) {
-    try {
-      const localModule = await import('./env.local.js').catch(() => null);
-      const localEnv = localModule?.ENV || localModule?.env || localModule?.default || {};
-      supabaseUrl = supabaseUrl || localEnv.SUPABASE_URL || localEnv.supabaseUrl || '';
-      supabaseAnonKey =
-        supabaseAnonKey || localEnv.SUPABASE_ANON_KEY || localEnv.supabaseAnonKey || '';
-    } catch (_) {
-      // Optional local file on deployed environments like Render
-    }
-  }
 
   if (!supabaseUrl || !supabaseAnonKey) {
     try {
@@ -41,17 +25,20 @@ async function resolveSupabaseConfig() {
   return { supabaseUrl, supabaseAnonKey };
 }
 
-export async function getSupabaseClient() {
-  if (!clientPromise) {
-    clientPromise = (async () => {
-      const { supabaseUrl, supabaseAnonKey } = await resolveSupabaseConfig();
-      if (!supabaseUrl || !supabaseAnonKey) {
-        return null;
-      }
-      return createClient(supabaseUrl, supabaseAnonKey);
-    })();
+async function initSupabaseClient() {
+  const { supabaseUrl, supabaseAnonKey } = await resolveSupabaseConfig();
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    console.error('Missing Supabase URL or Anon Key from /api/config.');
+    return null;
   }
-  return clientPromise;
+
+  if (window.supabase?.createClient) {
+    return window.supabase.createClient(supabaseUrl, supabaseAnonKey);
+  }
+
+  const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+  return createClient(supabaseUrl, supabaseAnonKey);
 }
 
-export const supabaseClient = await getSupabaseClient();
+export const supabaseClient = await initSupabaseClient();
