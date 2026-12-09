@@ -122,6 +122,12 @@
         return 'user';
       }
 
+      function isModuleAllowed(moduleKey) {
+        const link = sidebarNav?.querySelector(`.sidebar-link[data-module="${moduleKey}"]`);
+        if (!link) return false;
+        return !link.hidden && link.style.display !== 'none';
+      }
+
       function applyRoleVisibility() {
         const role = resolveCurrentRole();
         const canViewAudit = role === 'superadmin' || role === 'admin';
@@ -142,12 +148,18 @@
 
         cards.forEach((card) => {
           const cardModule = (card.dataset.kpiModule || '').trim().toLowerCase();
-          const show = isOverview || cardModule === activeModule;
+          const permitted = isModuleAllowed(cardModule);
+          const show = permitted && (isOverview || cardModule === activeModule);
           card.hidden = !show;
           card.style.display = show ? '' : 'none';
         });
 
         applyRoleVisibility();
+      }
+
+      function refreshCurrentTabVisibility() {
+        const activeLink = document.querySelector('.sidebar-nav .sidebar-link.active[data-module]');
+        applyModuleKpiVisibility(activeLink ? activeLink.dataset.module : 'overview');
       }
 
       if (sidebarNav) {
@@ -156,6 +168,18 @@
           if (!link) return;
           applyModuleKpiVisibility(link.dataset.module);
         });
+
+        if (typeof MutationObserver !== 'undefined') {
+          const navObserver = new MutationObserver(() => {
+            refreshCurrentTabVisibility();
+          });
+          navObserver.observe(sidebarNav, {
+            attributes: true,
+            attributeFilter: ['hidden', 'style', 'class'],
+            childList: true,
+            subtree: true
+          });
+        }
       }
 
       if (operatorBadge && typeof MutationObserver !== 'undefined') {
@@ -166,11 +190,10 @@
       }
 
       window.addEventListener('hope:session-ready', () => {
-        applyRoleVisibility();
+        refreshCurrentTabVisibility();
       });
 
-      const activeLink = document.querySelector('.sidebar-nav .sidebar-link.active[data-module]');
-      applyModuleKpiVisibility(activeLink ? activeLink.dataset.module : 'overview');
+      refreshCurrentTabVisibility();
     })();
   </script>
 </body>
