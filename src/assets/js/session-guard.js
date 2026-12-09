@@ -21,31 +21,31 @@ const MODULE_CONFIG = {
     title: 'Product <em>Catalog.</em>',
     panel: 'Inventory, Current Prices & Price History',
     tag: 'PRODUCT_CATALOG',
-    desc: 'Manage SKUs, view current unit price, inspect or add price history by effective date, and soft-delete or restore products.',
+    desc: 'Manage SKUs, view current unit price, inspect or add/edit/delete price history by effective date, and soft-delete or restore products.',
     source: 'product',
     columns: ['prodcode', 'description', 'unit', 'current_price', 'is_deleted', 'stamp'],
   },
   employees: {
     title: 'Employee <em>Registries.</em>',
-    panel: 'Personnel, Dates & Lifecycle Actions',
+    panel: 'Personnel, Departments, Jobs & Job History',
     tag: 'EMPLOYEE',
-    desc: 'Manage personnel records, search/filter by gender or status, add/edit employees, and soft-delete or restore records.',
+    desc: 'Manage employees, departments, jobs, job history/salaries, and lifecycle actions.',
     source: 'employee',
     columns: ['empno', 'lastname', 'firstname', 'gender', 'birthdate', 'hiredate', 'sepdate', 'is_deleted', 'stamp'],
   },
   sales: {
     title: 'Sales <em>Ledgers.</em>',
-    panel: 'Transaction Headers, Line Items & Totals',
+    panel: 'Transaction Headers, Line Items, Payments & Balances',
     tag: 'SALES_LEDGER',
-    desc: 'Create sales transactions with line items, compute PHP totals from effective price history, inspect details, and soft-delete or restore sales.',
+    desc: 'Create sales transactions, manage line items, record payments, inspect balances, and soft-delete or restore records.',
     source: 'sales',
     columns: ['transno', 'salesdate', 'custno', 'empno', 'is_deleted', 'stamp'],
   },
   reports: {
     title: 'Operational <em>Reports.</em>',
-    panel: 'Audit & Operational Reporting Ledger',
+    panel: 'Business Reports, Print/PDF & Audit Ledger',
     tag: 'REPORTS',
-    desc: 'Filter audit log entries by table or action and export CSV reports.',
+    desc: 'Run operational reports with date range and Top N filters, export CSV, or print/save as PDF.',
     source: 'audit_log',
     columns: ['audit_id', 'table_name', 'action', 'record_key', 'action_by', 'action_at'],
   },
@@ -85,6 +85,21 @@ function formatPhp(amount) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(Number(amount));
+}
+
+function formatTimestampDisplay(raw) {
+  if (!raw) return '—';
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return String(raw);
+  return dt.toLocaleString('en-PH', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
 
 function todayIsoDate() {
@@ -145,13 +160,13 @@ function renderTable(container, rows, columns, role = 'user') {
     .join('');
 
   const trs = rows
-    .slice(0, 25)
+    .slice(0, 50)
     .map((row) => {
       const tds = visibleColumns
-        .map(
-          (col) =>
-            `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row[col])}</td>`
-        )
+        .map((col) => {
+          const val = col === 'action_at' ? formatTimestampDisplay(row[col]) : row[col];
+          return `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(val)}</td>`;
+        })
         .join('');
       return `<tr>${tds}</tr>`;
     })
@@ -170,6 +185,19 @@ async function fetchCount(client, table) {
   const { count, error } = await client.from(table).select('*', { count: 'exact', head: true });
   if (error) return '0';
   return count ?? 0;
+}
+
+async function safeSelectTable(client, table, queryFn = null) {
+  if (!client) return { data: [], error: null };
+  try {
+    let q = client.from(table).select('*');
+    if (typeof queryFn === 'function') q = queryFn(q);
+    const res = await q;
+    if (res.error) return { data: [], error: res.error };
+    return { data: res.data || [], error: null };
+  } catch (err) {
+    return { data: [], error: err };
+  }
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -226,10 +254,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
   }
 
+  function hasExplicitOrGrantedRight(candidates) {
+    if (currentRole === 'superadmin' || currentRole === 'admin') return true;
+    if (!userRightsSet.size) return true;
+    return candidates.some((code) => userRightsSet.has(String(code).toLowerCase()));
+  }
+
   const hasCustomerRight = (action) => hasModuleRight(['customers', 'customer'], action);
   const hasProductRight = (action) => hasModuleRight(['products', 'product'], action);
   const hasPriceRight = (action) => hasModuleRight(['prices', 'price', 'products', 'product'], action);
   const hasEmployeeRight = (action) => hasModuleRight(['employees', 'employee', 'hr'], action);
+  const hasJobHistoryRight = () =>
+    hasExplicitOrGrantedRight([
+      'hr.view_job_history',
+      'employees.view_job_history',
+      'employee.view_job_history',
+      'hr.job_history.view',
+      'hr.view',
+      'employees.view',
+      'hr.*',
+      'employees.*',
+    ]);
   const hasSalesRight = (action) => hasModuleRight(['sales', 'sale'], action);
 
   window.currentUser = {
@@ -838,9 +883,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const modal = document.createElement('div');
     modal.style.cssText =
-      'width:100%;max-width:660px;max-height:86vh;overflow:auto;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
+      'width:100%;max-width:720px;max-height:86vh;overflow:auto;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
 
     const canAddPrice = hasPriceRight('add') && !productRow.is_deleted;
+    const canEditPrice = hasPriceRight('edit');
+    const canDeletePrice = hasPriceRight('delete');
 
     modal.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.9rem;">
@@ -892,16 +939,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      const rows = data || [];
+      const rows = (data || []).filter((r) => !r.is_deleted);
       const currentEntry = resolveCurrentPriceEntry(rows);
       const showStamp = canViewStampForRole(currentRole);
+      const showPhActions = canEditPrice || canDeletePrice;
 
       if (!rows.length) {
-        listWrap.innerHTML = '<p class="ledger-empty-copy">No price history entries recorded for this product yet.</p>';
+        listWrap.innerHTML = '<p class="ledger-empty-copy">No active price history entries recorded for this product yet.</p>';
         return;
       }
 
-      const ths = ['EFFDATE', 'UNITPRICE', 'CURRENT', 'STATUS', ...(showStamp ? ['STAMP'] : [])]
+      const ths = [
+        'EFFDATE',
+        'UNITPRICE',
+        'CURRENT',
+        ...(showStamp ? ['STAMP'] : []),
+        ...(showPhActions ? ['ACTIONS'] : []),
+      ]
         .map(
           (h) =>
             `<th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">${escapeHtml(h)}</th>`
@@ -909,12 +963,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         .join('');
 
       const trs = rows
-        .map((r) => {
+        .map((r, idx) => {
           const isCurrent =
             currentEntry &&
             String(currentEntry.effdate) === String(r.effdate) &&
-            Number(currentEntry.unitprice) === Number(r.unitprice) &&
-            !r.is_deleted;
+            Number(currentEntry.unitprice) === Number(r.unitprice);
+
+          const rowKey = r.pricehist_id ?? r.id ?? `${r.prodcode}__${r.effdate}__${idx}`;
+          const btns = [];
+          if (canEditPrice) {
+            btns.push(
+              `<button type="button" class="ph-edit-btn" data-key="${escapeHtml(rowKey)}" style="padding:0.22rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>`
+            );
+          }
+          if (canDeletePrice) {
+            btns.push(
+              `<button type="button" class="ph-del-btn" data-key="${escapeHtml(rowKey)}" style="padding:0.22rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>`
+            );
+          }
 
           return `
             <tr>
@@ -925,14 +991,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                   ? '<span style="padding:0.12rem 0.4rem;border-radius:4px;background:#064E3B;color:#6EE7B7;">CURRENT</span>'
                   : '<span style="color:#6B7280;">—</span>'
               }</td>
-              <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.75rem;">${
-                r.is_deleted
-                  ? '<span style="color:#FCA5A5;">DELETED</span>'
-                  : '<span style="color:#A7F3D0;">ACTIVE</span>'
-              }</td>
               ${
                 showStamp
                   ? `<td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.78rem;color:#9CA3AF;">${escapeHtml(r.stamp || '')}</td>`
+                  : ''
+              }
+              ${
+                showPhActions
+                  ? `<td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.3rem;">${btns.join('')}</div></td>`
                   : ''
               }
             </tr>
@@ -946,6 +1012,78 @@ document.addEventListener('DOMContentLoaded', async () => {
           <tbody>${trs}</tbody>
         </table>
       `;
+
+      const rowMap = new Map();
+      rows.forEach((r, idx) => {
+        const k = r.pricehist_id ?? r.id ?? `${r.prodcode}__${r.effdate}__${idx}`;
+        rowMap.set(String(k), r);
+      });
+
+      function matchPriceRowQuery(q, rec) {
+        if (rec.pricehist_id !== undefined && rec.pricehist_id !== null) {
+          return q.eq('pricehist_id', rec.pricehist_id);
+        }
+        if (rec.id !== undefined && rec.id !== null) {
+          return q.eq('id', rec.id);
+        }
+        return q.eq('prodcode', rec.prodcode).eq('effdate', rec.effdate);
+      }
+
+      listWrap.querySelectorAll('.ph-edit-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const rec = rowMap.get(btn.dataset.key);
+          if (!rec) return;
+          const nextPriceStr = window.prompt(
+            `Update unit price (PHP) for ${rec.prodcode} effective ${rec.effdate}:`,
+            String(rec.unitprice ?? '')
+          );
+          if (nextPriceStr === null) return;
+          const nextPrice = Number(nextPriceStr);
+          if (Number.isNaN(nextPrice) || nextPrice < 0) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = 'Invalid unit price.';
+            return;
+          }
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: updErr } = await matchPriceRowQuery(
+            supabaseClient.from('pricehist').update({ unitprice: nextPrice, stamp: stampValue }),
+            rec
+          );
+          if (updErr) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = updErr.message || 'Failed to update price entry.';
+            return;
+          }
+          msgEl.style.color = '#6EE7B7';
+          msgEl.textContent = `Updated price (${rec.effdate}) to ${formatPhp(nextPrice)}.`;
+          showToast('Price history entry updated.', 'success');
+          await loadHistoryRows();
+          await renderProductModule();
+        });
+      });
+
+      listWrap.querySelectorAll('.ph-del-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const rec = rowMap.get(btn.dataset.key);
+          if (!rec) return;
+          if (!window.confirm(`Delete price history entry effective ${rec.effdate}?`)) return;
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: delErr } = await matchPriceRowQuery(
+            supabaseClient.from('pricehist').update({ is_deleted: true, stamp: stampValue }),
+            rec
+          );
+          if (delErr) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = delErr.message || 'Failed to delete price entry.';
+            return;
+          }
+          msgEl.style.color = '#6EE7B7';
+          msgEl.textContent = `Deleted price entry effective ${rec.effdate}.`;
+          showToast('Price history entry deleted.', 'success');
+          await loadHistoryRows();
+          await renderProductModule();
+        });
+      });
     }
 
     await loadHistoryRows();
@@ -1012,7 +1150,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const showStamp = canViewStampForRole(currentRole);
 
     panelDescription.textContent =
-      'Search SKUs, filter by unit or lifecycle status, view current PHP prices, inspect price history, and manage products.';
+      'Search SKUs, filter by unit or lifecycle status, view current PHP prices, inspect or manage price history, and manage products.';
 
     tableContainer.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
@@ -1050,7 +1188,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const [{ data: prodData, error: prodErr }, { data: priceData }] = await Promise.all([
       prodQuery,
       canViewPrice
-        ? supabaseClient.from('pricehist').select('*').order('effdate', { ascending: false }).limit(500)
+        ? supabaseClient.from('pricehist').select('*').order('effdate', { ascending: false }).limit(1000)
         : Promise.resolve({ data: [], error: null }),
     ]);
 
@@ -1251,13 +1389,395 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // ---------------- EMPLOYEE MODULE ----------------
+  // ---------------- HR MODULE: EMPLOYEES, DEPARTMENTS, JOBS & JOB HISTORY ----------------
   let employeeState = {
+    tab: 'employees',
     search: '',
     gender: 'ALL',
     lifecycle: 'active',
     lastNotice: '',
   };
+
+  async function openEmployeeJobHistoryModal(empRow, deptList, jobList) {
+    const canViewJh = hasJobHistoryRight();
+    const canEditJh = hasEmployeeRight('edit') || hasEmployeeRight('add');
+
+    document.getElementById('jobhist-modal-overlay')?.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'jobhist-modal-overlay';
+    overlay.style.cssText =
+      'position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+
+    const modal = document.createElement('div');
+    modal.style.cssText =
+      'width:100%;max-width:740px;max-height:88vh;overflow:auto;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
+
+    const deptOpts = (deptList || [])
+      .map((d) => {
+        const code = d.deptcode ?? d.deptno ?? d.id ?? '';
+        const name = d.deptname ?? d.department_name ?? d.name ?? code;
+        return `<option value="${escapeHtml(code)}">${escapeHtml(code)} — ${escapeHtml(name)}</option>`;
+      })
+      .join('');
+
+    const jobOpts = (jobList || [])
+      .map((j) => {
+        const code = j.jobcode ?? j.jobno ?? j.id ?? '';
+        const title = j.jobtitle ?? j.job_title ?? j.title ?? code;
+        return `<option value="${escapeHtml(code)}">${escapeHtml(code)} — ${escapeHtml(title)}</option>`;
+      })
+      .join('');
+
+    modal.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.9rem;">
+        <div>
+          <h3 style="margin:0;font-size:1.05rem;">Employee Profile & Job Timeline — ${escapeHtml(empRow.empno)}</h3>
+          <p style="margin:0.2rem 0 0;font-size:0.78rem;color:#9CA3AF;">${escapeHtml(`${empRow.lastname || ''}, ${empRow.firstname || ''}`)} · Hired: ${escapeHtml(empRow.hiredate || '—')} · Separated: ${escapeHtml(empRow.sepdate || 'Active')}</p>
+        </div>
+        <button type="button" id="jh-modal-close" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.25rem 0.6rem;cursor:pointer;">✕</button>
+      </div>
+      <div id="jh-msg" style="font-size:0.8rem;min-height:18px;margin-bottom:0.5rem;color:#6EE7B7;"></div>
+      <div id="jh-body"><p class="ledger-empty-copy">Loading job history...</p></div>
+    `;
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+    modal.querySelector('#jh-modal-close').addEventListener('click', () => overlay.remove());
+
+    const msgEl = modal.querySelector('#jh-msg');
+    const bodyEl = modal.querySelector('#jh-body');
+
+    if (!canViewJh) {
+      bodyEl.innerHTML =
+        '<p class="ledger-empty-copy">Job history and salary details are restricted (missing View Job History right).</p>';
+      return;
+    }
+
+    async function loadJobHistory() {
+      const { data, error } = await safeSelectTable(supabaseClient, 'jobhist', (q) =>
+        q.eq('empno', empRow.empno).order('effdate', { ascending: false })
+      );
+
+      if (error) {
+        bodyEl.innerHTML = `<p class="ledger-empty-copy">Unable to load job history: ${escapeHtml(error.message)}</p>`;
+        return;
+      }
+
+      const activeRows = (data || []).filter((r) => !r.is_deleted);
+
+      const addFormHtml = canEditJh
+        ? `
+        <form id="jh-add-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0.5rem;align-items:end;background:#0F1117;border:1px solid #23252C;border-radius:8px;padding:0.7rem;margin-bottom:0.9rem;">
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Effective Date *</label>
+            <input type="date" id="jh-effdate" required value="${todayIsoDate()}" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Department</label>
+            <select id="jh-dept" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;">
+              <option value="">— None —</option>
+              ${deptOpts}
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Job / Position</label>
+            <select id="jh-job" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;">
+              <option value="">— None —</option>
+              ${jobOpts}
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Salary (PHP)</label>
+            <input type="number" step="0.01" min="0" id="jh-salary" placeholder="0.00" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+          </div>
+          <button type="submit" style="padding:0.42rem 0.7rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.78rem;font-weight:500;cursor:pointer;">+ Add Entry</button>
+        </form>
+      `
+        : '';
+
+      const rowsHtml = activeRows
+        .map((r, idx) => {
+          const deptVal = r.deptcode ?? r.deptno ?? '';
+          const jobVal = r.jobcode ?? r.jobno ?? '';
+          const salVal = r.salary ?? r.payrate ?? null;
+          const key = r.jobhist_id ?? r.id ?? `${r.empno}__${r.effdate}__${idx}`;
+          return `
+            <tr>
+              <td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#E5E7EB;">${escapeHtml(r.effdate || '')}</td>
+              <td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#E5E7EB;">${escapeHtml(deptVal || '—')}</td>
+              <td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#E5E7EB;">${escapeHtml(jobVal || '—')}</td>
+              <td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#A7F3D0;font-weight:500;">${escapeHtml(salVal !== null && salVal !== undefined ? formatPhp(salVal) : '—')}</td>
+              ${
+                canEditJh
+                  ? `<td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.3rem;">
+                      <button type="button" class="jh-edit-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>
+                      <button type="button" class="jh-del-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>
+                    </div></td>`
+                  : ''
+              }
+            </tr>
+          `;
+        })
+        .join('');
+
+      bodyEl.innerHTML = `
+        ${addFormHtml}
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">EFFDATE</th>
+              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">DEPT</th>
+              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">JOB</th>
+              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">SALARY</th>
+              ${canEditJh ? '<th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>${rowsHtml || '<tr><td colspan="5" style="padding:0.7rem;color:#9CA3AF;">No job history entries found.</td></tr>'}</tbody>
+        </table>
+      `;
+
+      const rowMap = new Map();
+      activeRows.forEach((r, idx) => {
+        const k = r.jobhist_id ?? r.id ?? `${r.empno}__${r.effdate}__${idx}`;
+        rowMap.set(String(k), r);
+      });
+
+      function matchJhQuery(q, rec) {
+        if (rec.jobhist_id !== undefined && rec.jobhist_id !== null) return q.eq('jobhist_id', rec.jobhist_id);
+        if (rec.id !== undefined && rec.id !== null) return q.eq('id', rec.id);
+        return q.eq('empno', rec.empno).eq('effdate', rec.effdate);
+      }
+
+      bodyEl.querySelector('#jh-add-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const effdate = bodyEl.querySelector('#jh-effdate').value;
+        const deptVal = bodyEl.querySelector('#jh-dept').value || null;
+        const jobVal = bodyEl.querySelector('#jh-job').value || null;
+        const salRaw = bodyEl.querySelector('#jh-salary').value;
+        const salary = salRaw !== '' ? Number(salRaw) : null;
+
+        if (!effdate) return;
+        const duplicateEff = activeRows.some((r) => String(r.effdate) === String(effdate));
+        if (duplicateEff) {
+          msgEl.style.color = '#FCA5A5';
+          msgEl.textContent = `Duplicate effective date (${effdate}) is not allowed for the same employee.`;
+          return;
+        }
+
+        const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+        const { error: insErr } = await supabaseClient.from('jobhist').insert({
+          empno: empRow.empno,
+          effdate,
+          deptcode: deptVal,
+          jobcode: jobVal,
+          salary,
+          is_deleted: false,
+          stamp: stampValue,
+        });
+
+        if (insErr) {
+          msgEl.style.color = '#FCA5A5';
+          msgEl.textContent = insErr.message || 'Failed to add job history entry.';
+          return;
+        }
+
+        msgEl.style.color = '#6EE7B7';
+        msgEl.textContent = `Added job history effective ${effdate}.`;
+        showToast('Job history entry added.', 'success');
+        await loadJobHistory();
+      });
+
+      bodyEl.querySelectorAll('.jh-edit-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const rec = rowMap.get(btn.dataset.key);
+          if (!rec) return;
+          const nextSalStr = window.prompt('Update salary (PHP):', String(rec.salary ?? ''));
+          if (nextSalStr === null) return;
+          const nextSal = nextSalStr === '' ? null : Number(nextSalStr);
+          if (nextSal !== null && (Number.isNaN(nextSal) || nextSal < 0)) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = 'Invalid salary value.';
+            return;
+          }
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: updErr } = await matchJhQuery(
+            supabaseClient.from('jobhist').update({ salary: nextSal, stamp: stampValue }),
+            rec
+          );
+          if (updErr) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = updErr.message || 'Failed to update job history.';
+            return;
+          }
+          msgEl.style.color = '#6EE7B7';
+          msgEl.textContent = `Updated job history (${rec.effdate}).`;
+          showToast('Job history entry updated.', 'success');
+          await loadJobHistory();
+        });
+      });
+
+      bodyEl.querySelectorAll('.jh-del-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const rec = rowMap.get(btn.dataset.key);
+          if (!rec) return;
+          if (!window.confirm(`Delete job history entry effective ${rec.effdate}?`)) return;
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: delErr } = await matchJhQuery(
+            supabaseClient.from('jobhist').update({ is_deleted: true, stamp: stampValue }),
+            rec
+          );
+          if (delErr) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = delErr.message || 'Failed to delete job history.';
+            return;
+          }
+          msgEl.style.color = '#6EE7B7';
+          msgEl.textContent = `Deleted job history entry (${rec.effdate}).`;
+          showToast('Job history entry deleted.', 'success');
+          await loadJobHistory();
+        });
+      });
+    }
+
+    await loadJobHistory();
+  }
+
+  function openDepartmentFormModal(existingDept = null) {
+    const isEdit = Boolean(existingDept);
+    if (isEdit && !hasEmployeeRight('edit')) return;
+    if (!isEdit && !hasEmployeeRight('add')) return;
+
+    document.getElementById('dept-form-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'dept-form-overlay';
+    overlay.style.cssText =
+      'position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+
+    const codeVal = existingDept?.deptcode ?? existingDept?.deptno ?? '';
+    const nameVal = existingDept?.deptname ?? existingDept?.department_name ?? '';
+
+    const modal = document.createElement('div');
+    modal.style.cssText =
+      'width:100%;max-width:460px;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
+    modal.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+        <h3 style="margin:0;font-size:1.05rem;">${isEdit ? 'Edit Department' : 'Add Department'}</h3>
+        <button type="button" id="dept-close" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.25rem 0.6rem;cursor:pointer;">✕</button>
+      </div>
+      <form id="dept-form" style="display:grid;gap:0.8rem;">
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Department Code *</label>
+          <input type="text" id="dept-code" required maxlength="30" value="${escapeHtml(codeVal)}" ${isEdit ? 'readonly' : ''} placeholder="e.g. HR, FIN, OPS" style="width:100%;box-sizing:border-box;padding:0.48rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;" />
+        </div>
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Department Name *</label>
+          <input type="text" id="dept-name" required maxlength="150" value="${escapeHtml(nameVal)}" placeholder="e.g. Human Resources" style="width:100%;box-sizing:border-box;padding:0.48rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;" />
+        </div>
+        <div id="dept-msg" style="font-size:0.8rem;min-height:18px;color:#FCA5A5;"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+          <button type="button" id="dept-cancel" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #374151;background:transparent;color:#E5E7EB;cursor:pointer;">Cancel</button>
+          <button type="submit" style="padding:0.45rem 1rem;border-radius:6px;border:1px solid #059669;background:#047857;color:#ECFDF5;font-weight:500;cursor:pointer;">Save</button>
+        </div>
+      </form>
+    `;
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    modal.querySelector('#dept-close').addEventListener('click', close);
+    modal.querySelector('#dept-cancel').addEventListener('click', close);
+
+    modal.querySelector('#dept-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const deptcode = modal.querySelector('#dept-code').value.trim();
+      const deptname = modal.querySelector('#dept-name').value.trim();
+      const msgEl = modal.querySelector('#dept-msg');
+      if (!deptcode || !deptname) return;
+
+      const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+      const res = isEdit
+        ? await supabaseClient.from('department').update({ deptname, stamp: stampValue }).eq('deptcode', codeVal)
+        : await supabaseClient.from('department').insert({ deptcode, deptname, is_deleted: false, stamp: stampValue });
+
+      if (res.error) {
+        msgEl.textContent = res.error.message || 'Failed to save department.';
+        return;
+      }
+      employeeState.lastNotice = isEdit ? `Updated department ${deptcode}.` : `Created department ${deptcode}.`;
+      showToast(employeeState.lastNotice, 'success');
+      close();
+      await renderEmployeeModule();
+    });
+  }
+
+  function openJobFormModal(existingJob = null) {
+    const isEdit = Boolean(existingJob);
+    if (isEdit && !hasEmployeeRight('edit')) return;
+    if (!isEdit && !hasEmployeeRight('add')) return;
+
+    document.getElementById('job-form-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'job-form-overlay';
+    overlay.style.cssText =
+      'position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+
+    const codeVal = existingJob?.jobcode ?? existingJob?.jobno ?? '';
+    const titleVal = existingJob?.jobtitle ?? existingJob?.job_title ?? '';
+
+    const modal = document.createElement('div');
+    modal.style.cssText =
+      'width:100%;max-width:460px;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
+    modal.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+        <h3 style="margin:0;font-size:1.05rem;">${isEdit ? 'Edit Job' : 'Add Job'}</h3>
+        <button type="button" id="job-close" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.25rem 0.6rem;cursor:pointer;">✕</button>
+      </div>
+      <form id="job-form" style="display:grid;gap:0.8rem;">
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Job Code *</label>
+          <input type="text" id="job-code" required maxlength="30" value="${escapeHtml(codeVal)}" ${isEdit ? 'readonly' : ''} placeholder="e.g. MGR, DEV, SLS" style="width:100%;box-sizing:border-box;padding:0.48rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;" />
+        </div>
+        <div>
+          <label style="display:block;font-size:0.78rem;color:#9CA3AF;margin-bottom:0.25rem;">Job Title *</label>
+          <input type="text" id="job-title" required maxlength="150" value="${escapeHtml(titleVal)}" placeholder="e.g. Sales Specialist" style="width:100%;box-sizing:border-box;padding:0.48rem 0.65rem;border-radius:6px;border:1px solid #2D323E;background:#0E1015;color:#F9FAFB;" />
+        </div>
+        <div id="job-msg" style="font-size:0.8rem;min-height:18px;color:#FCA5A5;"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+          <button type="button" id="job-cancel" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #374151;background:transparent;color:#E5E7EB;cursor:pointer;">Cancel</button>
+          <button type="submit" style="padding:0.45rem 1rem;border-radius:6px;border:1px solid #059669;background:#047857;color:#ECFDF5;font-weight:500;cursor:pointer;">Save</button>
+        </div>
+      </form>
+    `;
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    modal.querySelector('#job-close').addEventListener('click', close);
+    modal.querySelector('#job-cancel').addEventListener('click', close);
+
+    modal.querySelector('#job-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const jobcode = modal.querySelector('#job-code').value.trim();
+      const jobtitle = modal.querySelector('#job-title').value.trim();
+      const msgEl = modal.querySelector('#job-msg');
+      if (!jobcode || !jobtitle) return;
+
+      const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+      const res = isEdit
+        ? await supabaseClient.from('job').update({ jobtitle, stamp: stampValue }).eq('jobcode', codeVal)
+        : await supabaseClient.from('job').insert({ jobcode, jobtitle, is_deleted: false, stamp: stampValue });
+
+      if (res.error) {
+        msgEl.textContent = res.error.message || 'Failed to save job.';
+        return;
+      }
+      employeeState.lastNotice = isEdit ? `Updated job ${jobcode}.` : `Created job ${jobcode}.`;
+      showToast(employeeState.lastNotice, 'success');
+      close();
+      await renderEmployeeModule();
+    });
+  }
 
   function openEmployeeFormModal(existingEmp = null) {
     const isEdit = Boolean(existingEmp && existingEmp.empno);
@@ -1424,12 +1944,184 @@ document.addEventListener('DOMContentLoaded', async () => {
     const canEdit = hasEmployeeRight('edit');
     const canDelete = hasEmployeeRight('delete');
     const canRestore = hasEmployeeRight('restore');
+    const canViewJh = hasJobHistoryRight();
     const showStamp = canViewStampForRole(currentRole);
 
     panelDescription.textContent =
-      'Search employees, filter by gender or lifecycle status, add/edit personnel records, and soft-delete or restore entries.';
+      'Manage employees, departments, jobs, job history/salaries, and lifecycle actions.';
+
+    const tabBtnStyle = (active) =>
+      `padding:0.35rem 0.75rem;border-radius:6px;border:1px solid ${active ? '#3B82F6' : '#2A2D37'};background:${active ? '#172554' : '#0F1117'};color:${active ? '#BFDBFE' : '#9CA3AF'};font-size:0.78rem;font-weight:500;cursor:pointer;`;
 
     tableContainer.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.45rem;margin-bottom:0.8rem;">
+        <button type="button" id="hr-tab-emp" style="${tabBtnStyle(employeeState.tab === 'employees')}">Employees</button>
+        <button type="button" id="hr-tab-dept" style="${tabBtnStyle(employeeState.tab === 'departments')}">Departments</button>
+        <button type="button" id="hr-tab-job" style="${tabBtnStyle(employeeState.tab === 'jobs')}">Jobs</button>
+      </div>
+      <div id="hr-sub-wrap"><p class="ledger-empty-copy">Loading HR records...</p></div>
+    `;
+
+    document.getElementById('hr-tab-emp')?.addEventListener('click', () => {
+      employeeState.tab = 'employees';
+      renderEmployeeModule();
+    });
+    document.getElementById('hr-tab-dept')?.addEventListener('click', () => {
+      employeeState.tab = 'departments';
+      renderEmployeeModule();
+    });
+    document.getElementById('hr-tab-job')?.addEventListener('click', () => {
+      employeeState.tab = 'jobs';
+      renderEmployeeModule();
+    });
+
+    const subWrap = document.getElementById('hr-sub-wrap');
+
+    if (employeeState.tab === 'departments') {
+      const { data: deptRows, error: deptErr } = await safeSelectTable(supabaseClient, 'department', (q) =>
+        q.order('deptcode', { ascending: true }).limit(100)
+      );
+      if (deptErr) {
+        subWrap.innerHTML = `<p class="ledger-empty-copy">Departments table unavailable: ${escapeHtml(deptErr.message)}</p>`;
+        return;
+      }
+      const activeDepts = (deptRows || []).filter((d) => !d.is_deleted);
+      const trs = activeDepts
+        .map((d) => {
+          const code = d.deptcode ?? d.deptno ?? '';
+          const name = d.deptname ?? d.department_name ?? '';
+          return `
+            <tr>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(code)}</td>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(name)}</td>
+              ${
+                canEdit || canDelete
+                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.35rem;">
+                      ${canEdit ? `<button type="button" class="dept-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
+                      ${canDelete ? `<button type="button" class="dept-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
+                    </div></td>`
+                  : ''
+              }
+            </tr>
+          `;
+        })
+        .join('');
+
+      subWrap.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+          <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
+          ${canAdd ? '<button type="button" id="dept-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Department</button>' : ''}
+        </div>
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPT CODE</th>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPARTMENT NAME</th>
+              ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No departments found.</td></tr>'}</tbody>
+        </table>
+      `;
+
+      const deptMap = new Map(activeDepts.map((d) => [String(d.deptcode ?? d.deptno ?? ''), d]));
+      document.getElementById('dept-add-btn')?.addEventListener('click', () => openDepartmentFormModal(null));
+      subWrap.querySelectorAll('.dept-edit-btn').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          const rec = deptMap.get(btn.dataset.code);
+          if (rec) openDepartmentFormModal(rec);
+        })
+      );
+      subWrap.querySelectorAll('.dept-del-btn').forEach((btn) =>
+        btn.addEventListener('click', async () => {
+          const code = btn.dataset.code;
+          if (!window.confirm(`Delete department ${code}?`)) return;
+          const { error: dErr } = await supabaseClient
+            .from('department')
+            .update({ is_deleted: true, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+            .eq('deptcode', code);
+          if (dErr) return showToast(dErr.message || 'Delete failed.', 'error');
+          employeeState.lastNotice = `Deleted department ${code}.`;
+          showToast(employeeState.lastNotice, 'success');
+          await renderEmployeeModule();
+        })
+      );
+      return;
+    }
+
+    if (employeeState.tab === 'jobs') {
+      const { data: jobRows, error: jobErr } = await safeSelectTable(supabaseClient, 'job', (q) =>
+        q.order('jobcode', { ascending: true }).limit(100)
+      );
+      if (jobErr) {
+        subWrap.innerHTML = `<p class="ledger-empty-copy">Jobs table unavailable: ${escapeHtml(jobErr.message)}</p>`;
+        return;
+      }
+      const activeJobs = (jobRows || []).filter((j) => !j.is_deleted);
+      const trs = activeJobs
+        .map((j) => {
+          const code = j.jobcode ?? j.jobno ?? '';
+          const title = j.jobtitle ?? j.job_title ?? '';
+          return `
+            <tr>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(code)}</td>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(title)}</td>
+              ${
+                canEdit || canDelete
+                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.35rem;">
+                      ${canEdit ? `<button type="button" class="job-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
+                      ${canDelete ? `<button type="button" class="job-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
+                    </div></td>`
+                  : ''
+              }
+            </tr>
+          `;
+        })
+        .join('');
+
+      subWrap.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+          <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
+          ${canAdd ? '<button type="button" id="job-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Job</button>' : ''}
+        </div>
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB CODE</th>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB TITLE</th>
+              ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No jobs found.</td></tr>'}</tbody>
+        </table>
+      `;
+
+      const jobMap = new Map(activeJobs.map((j) => [String(j.jobcode ?? j.jobno ?? ''), j]));
+      document.getElementById('job-add-btn')?.addEventListener('click', () => openJobFormModal(null));
+      subWrap.querySelectorAll('.job-edit-btn').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          const rec = jobMap.get(btn.dataset.code);
+          if (rec) openJobFormModal(rec);
+        })
+      );
+      subWrap.querySelectorAll('.job-del-btn').forEach((btn) =>
+        btn.addEventListener('click', async () => {
+          const code = btn.dataset.code;
+          if (!window.confirm(`Delete job ${code}?`)) return;
+          const { error: jErr } = await supabaseClient
+            .from('job')
+            .update({ is_deleted: true, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+            .eq('jobcode', code);
+          if (jErr) return showToast(jErr.message || 'Delete failed.', 'error');
+          employeeState.lastNotice = `Deleted job ${code}.`;
+          showToast(employeeState.lastNotice, 'success');
+          await renderEmployeeModule();
+        })
+      );
+      return;
+    }
+
+    subWrap.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
         <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
           <input id="emp-search-input" type="search" value="${escapeHtml(employeeState.search)}" placeholder="Search empno, last name, or first name..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
@@ -1469,10 +2161,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       query = query.eq('gender', employeeState.gender);
     }
 
-    const { data, error } = await query;
+    const [{ data, error }, { data: deptRows }, { data: jobRows }, { data: jhRows }] = await Promise.all([
+      query,
+      safeSelectTable(supabaseClient, 'department'),
+      safeSelectTable(supabaseClient, 'job'),
+      canViewJh ? safeSelectTable(supabaseClient, 'jobhist', (q) => q.order('effdate', { ascending: false })) : Promise.resolve({ data: [] }),
+    ]);
+
     if (error) {
       wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading employees: ${escapeHtml(error.message)}</p>`;
       return;
+    }
+
+    const latestJhByEmp = new Map();
+    for (const jh of jhRows || []) {
+      if (jh.is_deleted) continue;
+      const key = String(jh.empno || '');
+      if (!latestJhByEmp.has(key)) latestJhByEmp.set(key, jh);
     }
 
     const needle = employeeState.search.trim().toLowerCase();
@@ -1485,7 +2190,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       );
     });
 
-    const showActionsCol = canEdit || canDelete || canRestore;
+    const showActionsCol = canEdit || canDelete || canRestore || canViewJh;
     const headers = [
       'EMPNO',
       'LASTNAME',
@@ -1494,6 +2199,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       'BIRTHDATE',
       'HIREDATE',
       'SEPDATE',
+      ...(canViewJh ? ['CURRENT JOB / SALARY'] : []),
       'STATUS',
       ...(showStamp ? ['STAMP'] : []),
       ...(showActionsCol ? ['ACTIONS'] : []),
@@ -1509,11 +2215,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     const trs = filteredRows
       .map((row) => {
         const isDeleted = Boolean(row.is_deleted);
+        const latestJh = latestJhByEmp.get(String(row.empno || ''));
+        const jhSummary = latestJh
+          ? `${latestJh.jobcode || latestJh.deptcode || 'Assigned'} · ${latestJh.salary !== null && latestJh.salary !== undefined ? formatPhp(latestJh.salary) : '—'}`
+          : '—';
+
         const statusBadge = isDeleted
           ? '<span style="padding:0.15rem 0.45rem;border-radius:4px;font-size:0.72rem;background:#451A1A;color:#FCA5A5;">DELETED</span>'
           : '<span style="padding:0.15rem 0.45rem;border-radius:4px;font-size:0.72rem;background:#064E3B;color:#6EE7B7;">ACTIVE</span>';
 
         const actionButtons = [];
+        if (canViewJh) {
+          actionButtons.push(
+            `<button type="button" class="emp-jh-btn" data-empno="${escapeHtml(row.empno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;cursor:pointer;">Job History</button>`
+          );
+        }
         if (canEdit && !isDeleted) {
           actionButtons.push(
             `<button type="button" class="emp-edit-btn" data-empno="${escapeHtml(row.empno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>`
@@ -1539,6 +2255,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.birthdate || '')}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.hiredate || '')}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.sepdate || '')}</td>
+            ${
+              canViewJh
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#A7F3D0;">${escapeHtml(jhSummary)}</td>`
+                : ''
+            }
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${statusBadge}</td>
             ${
               showStamp
@@ -1577,6 +2298,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderEmployeeModule();
     });
     document.getElementById('emp-add-btn')?.addEventListener('click', () => openEmployeeFormModal(null));
+
+    wrapEl.querySelectorAll('.emp-jh-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rec = rowByEmpno.get(btn.dataset.empno);
+        if (rec) openEmployeeJobHistoryModal(rec, deptRows || [], jobRows || []);
+      });
+    });
 
     wrapEl.querySelectorAll('.emp-edit-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1635,7 +2363,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // ---------------- SALES & SALESDETAIL MODULE ----------------
+  // ---------------- SALES, LINE ITEMS, PAYMENTS & BALANCES MODULE ----------------
   let salesState = {
     search: '',
     lifecycle: 'active',
@@ -1888,8 +2616,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  async function openSaleDetailsModal(saleRow, priceByProdcode) {
+  async function openSaleDetailsModal(saleRow, priceByProdcode, productsList) {
     document.getElementById('saledetail-modal-overlay')?.remove();
+
+    const canEditItems = hasSalesRight('add') || hasSalesRight('edit') || hasSalesRight('delete');
+    const prodOptions = (productsList || [])
+      .map((p) => `<option value="${escapeHtml(p.prodcode)}">${escapeHtml(p.prodcode)} — ${escapeHtml(p.description || '')}</option>`)
+      .join('');
 
     const overlay = document.createElement('div');
     overlay.id = 'saledetail-modal-overlay';
@@ -1898,7 +2631,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const modal = document.createElement('div');
     modal.style.cssText =
-      'width:100%;max-width:680px;max-height:86vh;overflow:auto;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
+      'width:100%;max-width:720px;max-height:86vh;overflow:auto;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
 
     modal.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.9rem;">
@@ -1908,70 +2641,316 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
         <button type="button" id="sd-modal-close" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.25rem 0.6rem;cursor:pointer;">✕</button>
       </div>
+      ${
+        canEditItems && !saleRow.is_deleted
+          ? `
+        <form id="sd-add-form" style="display:grid;grid-template-columns:2fr 1fr auto;gap:0.5rem;align-items:end;background:#0F1117;border:1px solid #23252C;border-radius:8px;padding:0.65rem;margin-bottom:0.85rem;">
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Product</label>
+            <select id="sd-prod" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;">
+              <option value="">Select Product...</option>
+              ${prodOptions}
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Quantity</label>
+            <input type="number" id="sd-qty" min="0.01" step="0.01" value="1" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+          </div>
+          <button type="submit" style="padding:0.42rem 0.75rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.78rem;font-weight:500;cursor:pointer;">+ Add Item</button>
+        </form>
+      `
+          : ''
+      }
+      <div id="sd-msg" style="font-size:0.8rem;min-height:18px;margin-bottom:0.4rem;color:#6EE7B7;"></div>
       <div id="sd-list-wrap"><p class="ledger-empty-copy">Loading line items...</p></div>
     `;
 
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
-
     modal.querySelector('#sd-modal-close').addEventListener('click', () => overlay.remove());
 
+    const msgEl = modal.querySelector('#sd-msg');
     const listWrap = modal.querySelector('#sd-list-wrap');
-    const { data, error } = await supabaseClient
-      .from('salesdetail')
-      .select('*')
-      .eq('transno', saleRow.transno)
-      .eq('is_deleted', false);
 
-    if (error) {
-      listWrap.innerHTML = `<p class="ledger-empty-copy">Error loading line items: ${escapeHtml(error.message)}</p>`;
-      return;
+    async function loadItems() {
+      const { data, error } = await supabaseClient
+        .from('salesdetail')
+        .select('*')
+        .eq('transno', saleRow.transno)
+        .eq('is_deleted', false);
+
+      if (error) {
+        listWrap.innerHTML = `<p class="ledger-empty-copy">Error loading line items: ${escapeHtml(error.message)}</p>`;
+        return;
+      }
+
+      const items = data || [];
+      if (!items.length) {
+        listWrap.innerHTML = '<p class="ledger-empty-copy">No active line items found for this transaction.</p>';
+        return;
+      }
+
+      let grandTotal = 0;
+      const itemMap = new Map();
+
+      const trs = items
+        .map((item, idx) => {
+          const qty = Number(item.quantity || 0);
+          const unitPrice = getPriceForProductOnDate(
+            priceByProdcode.get(String(item.prodcode || '')) || [],
+            saleRow.salesdate
+          );
+          const lineTotal = unitPrice !== null ? qty * unitPrice : null;
+          if (lineTotal !== null) grandTotal += lineTotal;
+          const key = item.salesdetail_id ?? item.id ?? `${item.transno}__${item.prodcode}__${idx}`;
+          itemMap.set(String(key), item);
+
+          return `
+            <tr>
+              <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(item.prodcode)}</td>
+              <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(qty)}</td>
+              <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#9CA3AF;">${escapeHtml(unitPrice !== null ? formatPhp(unitPrice) : '—')}</td>
+              <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#A7F3D0;font-weight:500;">${escapeHtml(lineTotal !== null ? formatPhp(lineTotal) : '—')}</td>
+              ${
+                canEditItems && !saleRow.is_deleted
+                  ? `<td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.3rem;">
+                      <button type="button" class="sd-edit-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit Qty</button>
+                      <button type="button" class="sd-del-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Remove</button>
+                    </div></td>`
+                  : ''
+              }
+            </tr>
+          `;
+        })
+        .join('');
+
+      listWrap.innerHTML = `
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">PRODCODE</th>
+              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">QUANTITY</th>
+              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">UNIT PRICE</th>
+              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">LINE AMOUNT</th>
+              ${canEditItems && !saleRow.is_deleted ? '<th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>${trs}</tbody>
+        </table>
+        <div style="margin-top:0.8rem;text-align:right;font-size:0.9rem;font-weight:600;color:#A7F3D0;">
+          Transaction Total: ${escapeHtml(formatPhp(grandTotal))}
+        </div>
+      `;
+
+      function matchSdQuery(q, rec) {
+        if (rec.salesdetail_id !== undefined && rec.salesdetail_id !== null) return q.eq('salesdetail_id', rec.salesdetail_id);
+        if (rec.id !== undefined && rec.id !== null) return q.eq('id', rec.id);
+        return q.eq('transno', rec.transno).eq('prodcode', rec.prodcode);
+      }
+
+      listWrap.querySelectorAll('.sd-edit-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const rec = itemMap.get(btn.dataset.key);
+          if (!rec) return;
+          const nextQtyStr = window.prompt(`Update quantity for ${rec.prodcode}:`, String(rec.quantity ?? '1'));
+          if (nextQtyStr === null) return;
+          const nextQty = Number(nextQtyStr);
+          if (Number.isNaN(nextQty) || nextQty <= 0) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = 'Quantity must be greater than 0.';
+            return;
+          }
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: updErr } = await matchSdQuery(
+            supabaseClient.from('salesdetail').update({ quantity: nextQty, stamp: stampValue }),
+            rec
+          );
+          if (updErr) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = updErr.message || 'Failed to update line item.';
+            return;
+          }
+          msgEl.style.color = '#6EE7B7';
+          msgEl.textContent = `Updated ${rec.prodcode} quantity to ${nextQty}.`;
+          showToast('Line item updated.', 'success');
+          await loadItems();
+          await renderSalesModule();
+        });
+      });
+
+      listWrap.querySelectorAll('.sd-del-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const rec = itemMap.get(btn.dataset.key);
+          if (!rec) return;
+          if (!window.confirm(`Remove line item ${rec.prodcode}?`)) return;
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: delErr } = await matchSdQuery(
+            supabaseClient.from('salesdetail').update({ is_deleted: true, stamp: stampValue }),
+            rec
+          );
+          if (delErr) {
+            msgEl.style.color = '#FCA5A5';
+            msgEl.textContent = delErr.message || 'Failed to remove line item.';
+            return;
+          }
+          msgEl.style.color = '#6EE7B7';
+          msgEl.textContent = `Removed line item ${rec.prodcode}.`;
+          showToast('Line item removed.', 'success');
+          await loadItems();
+          await renderSalesModule();
+        });
+      });
     }
 
-    const items = data || [];
-    if (!items.length) {
-      listWrap.innerHTML = '<p class="ledger-empty-copy">No active line items found for this transaction.</p>';
-      return;
-    }
+    await loadItems();
 
-    let grandTotal = 0;
-    const trs = items
-      .map((item) => {
-        const qty = Number(item.quantity || 0);
-        const unitPrice = getPriceForProductOnDate(
-          priceByProdcode.get(String(item.prodcode || '')) || [],
-          saleRow.salesdate
-        );
-        const lineTotal = unitPrice !== null ? qty * unitPrice : null;
-        if (lineTotal !== null) grandTotal += lineTotal;
+    modal.querySelector('#sd-add-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const prodcode = modal.querySelector('#sd-prod').value.trim();
+      const quantity = Number(modal.querySelector('#sd-qty').value);
+      if (!prodcode || Number.isNaN(quantity) || quantity <= 0) {
+        msgEl.style.color = '#FCA5A5';
+        msgEl.textContent = 'Select a product and quantity > 0.';
+        return;
+      }
+      const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+      const { error: insErr } = await supabaseClient.from('salesdetail').insert({
+        transno: saleRow.transno,
+        prodcode,
+        quantity,
+        is_deleted: false,
+        stamp: stampValue,
+      });
+      if (insErr) {
+        msgEl.style.color = '#FCA5A5';
+        msgEl.textContent = insErr.message || 'Failed to add line item.';
+        return;
+      }
+      msgEl.style.color = '#6EE7B7';
+      msgEl.textContent = `Added ${prodcode} (x${quantity}).`;
+      showToast('Line item added.', 'success');
+      await loadItems();
+      await renderSalesModule();
+    });
+  }
 
-        return `
-          <tr>
-            <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(item.prodcode)}</td>
-            <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(qty)}</td>
-            <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#9CA3AF;">${escapeHtml(unitPrice !== null ? formatPhp(unitPrice) : '—')}</td>
-            <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#A7F3D0;font-weight:500;">${escapeHtml(lineTotal !== null ? formatPhp(lineTotal) : '—')}</td>
-          </tr>
-        `;
-      })
-      .join('');
+  async function openPaymentBalanceModal(saleRow, saleTotal, paidTotal) {
+    document.getElementById('payment-modal-overlay')?.remove();
+    const balance = Math.max(0, Number(saleTotal || 0) - Number(paidTotal || 0));
 
-    listWrap.innerHTML = `
-      <table style="width:100%;border-collapse:collapse;">
-        <thead>
-          <tr>
-            <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">PRODCODE</th>
-            <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">QUANTITY</th>
-            <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">UNIT PRICE</th>
-            <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">LINE AMOUNT</th>
-          </tr>
-        </thead>
-        <tbody>${trs}</tbody>
-      </table>
-      <div style="margin-top:0.8rem;text-align:right;font-size:0.9rem;font-weight:600;color:#A7F3D0;">
-        Transaction Total: ${escapeHtml(formatPhp(grandTotal))}
+    const overlay = document.createElement('div');
+    overlay.id = 'payment-modal-overlay';
+    overlay.style.cssText =
+      'position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+
+    const modal = document.createElement('div');
+    modal.style.cssText =
+      'width:100%;max-width:560px;max-height:86vh;overflow:auto;background:#14161C;border:1px solid #2A2D37;border-radius:12px;padding:1.25rem;color:#F3F4F6;';
+
+    modal.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.85rem;">
+        <div>
+          <h3 style="margin:0;font-size:1.05rem;">Payments & Balance — ${escapeHtml(saleRow.transno)}</h3>
+          <p style="margin:0.2rem 0 0;font-size:0.78rem;color:#9CA3AF;">Customer: ${escapeHtml(saleRow.custno || '—')} · Total: ${escapeHtml(formatPhp(saleTotal))} · Paid: ${escapeHtml(formatPhp(paidTotal))} · Balance: <strong style="color:#FBBF24;">${escapeHtml(formatPhp(balance))}</strong></p>
+        </div>
+        <button type="button" id="pay-close" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.25rem 0.6rem;cursor:pointer;">✕</button>
       </div>
+      <form id="pay-add-form" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:0.5rem;align-items:end;background:#0F1117;border:1px solid #23252C;border-radius:8px;padding:0.7rem;margin-bottom:0.85rem;">
+        <div>
+          <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Payment Date</label>
+          <input type="date" id="pay-date" required value="${todayIsoDate()}" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+        </div>
+        <div>
+          <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Amount (PHP)</label>
+          <input type="number" step="0.01" min="0.01" id="pay-amount" required value="${balance > 0 ? balance.toFixed(2) : ''}" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+        </div>
+        <div>
+          <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Method / Ref</label>
+          <input type="text" id="pay-method" placeholder="Cash / Bank" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+        </div>
+        <button type="submit" style="padding:0.42rem 0.7rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.78rem;font-weight:500;cursor:pointer;">+ Pay</button>
+      </form>
+      <div id="pay-msg" style="font-size:0.8rem;min-height:18px;margin-bottom:0.4rem;color:#6EE7B7;"></div>
+      <div id="pay-list"><p class="ledger-empty-copy">Loading payment history...</p></div>
     `;
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+    modal.querySelector('#pay-close').addEventListener('click', () => overlay.remove());
+
+    const msgEl = modal.querySelector('#pay-msg');
+    const listEl = modal.querySelector('#pay-list');
+
+    async function loadPayments() {
+      const { data, error } = await safeSelectTable(supabaseClient, 'payment', (q) =>
+        q.eq('transno', saleRow.transno)
+      );
+      if (error) {
+        listEl.innerHTML = `<p class="ledger-empty-copy">Payment table not configured yet (${escapeHtml(error.message)}).</p>`;
+        return;
+      }
+      const rows = (data || []).filter((r) => !r.is_deleted);
+      if (!rows.length) {
+        listEl.innerHTML = '<p class="ledger-empty-copy">No payments recorded yet for this transaction.</p>';
+        return;
+      }
+      const trs = rows
+        .map((p) => {
+          const dt = p.paydate ?? p.payment_date ?? p.created_at ?? '';
+          const amt = p.amount ?? p.payamt ?? 0;
+          const ref = p.method ?? p.paymethod ?? p.remarks ?? '';
+          return `
+            <tr>
+              <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#E5E7EB;">${escapeHtml(dt)}</td>
+              <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#A7F3D0;font-weight:500;">${escapeHtml(formatPhp(amt))}</td>
+              <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#9CA3AF;">${escapeHtml(ref || '—')}</td>
+            </tr>
+          `;
+        })
+        .join('');
+      listEl.innerHTML = `
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">DATE</th>
+              <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">AMOUNT</th>
+              <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">METHOD / REF</th>
+            </tr>
+          </thead>
+          <tbody>${trs}</tbody>
+        </table>
+      `;
+    }
+
+    await loadPayments();
+
+    modal.querySelector('#pay-add-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const paydate = modal.querySelector('#pay-date').value;
+      const amount = Number(modal.querySelector('#pay-amount').value);
+      const method = modal.querySelector('#pay-method').value.trim() || null;
+      if (!paydate || Number.isNaN(amount) || amount <= 0) return;
+
+      const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+      const { error: pErr } = await supabaseClient.from('payment').insert({
+        transno: saleRow.transno,
+        paydate,
+        amount,
+        method,
+        is_deleted: false,
+        stamp: stampValue,
+      });
+      if (pErr) {
+        msgEl.style.color = '#FCA5A5';
+        msgEl.textContent = pErr.message || 'Failed to record payment.';
+        return;
+      }
+      msgEl.style.color = '#6EE7B7';
+      msgEl.textContent = `Recorded payment of ${formatPhp(amount)} for ${saleRow.transno}.`;
+      showToast('Payment recorded.', 'success');
+      await loadPayments();
+      await renderSalesModule();
+    });
   }
 
   async function renderSalesModule() {
@@ -1993,7 +2972,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const showStamp = canViewStampForRole(currentRole);
 
     panelDescription.textContent =
-      'Search sales transactions, create new sales with line items, view item breakdown & PHP totals, and soft-delete or restore records.';
+      'Search sales transactions, create new sales with line items, record payments & view balances, and soft-delete or restore records.';
 
     tableContainer.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
@@ -2039,6 +3018,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       { data: custData },
       { data: empData },
       { data: prodData },
+      { data: payData },
     ] = await Promise.all([
       saleQuery,
       supabaseClient.from('salesdetail').select('*').eq('is_deleted', false).limit(1000),
@@ -2046,6 +3026,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       supabaseClient.from('customer').select('custno, custname, payterm').eq('is_deleted', false).limit(300),
       supabaseClient.from('employee').select('empno, lastname, firstname').eq('is_deleted', false).limit(300),
       supabaseClient.from('product').select('prodcode, description, unit').eq('is_deleted', false).limit(300),
+      safeSelectTable(supabaseClient, 'payment'),
     ]);
 
     if (saleErr) {
@@ -2067,6 +3048,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       detailsByTransno.get(tno).push(sd);
     }
 
+    const paidByTransno = new Map();
+    for (const p of payData || []) {
+      if (p.is_deleted) continue;
+      const tno = String(p.transno || '');
+      const amt = Number(p.amount ?? p.payamt ?? 0);
+      if (!Number.isNaN(amt)) {
+        paidByTransno.set(tno, (paidByTransno.get(tno) || 0) + amt);
+      }
+    }
+
     const needle = salesState.search.trim().toLowerCase();
     const filteredRows = (saleData || []).filter((row) => {
       if (!needle) return true;
@@ -2077,6 +3068,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       );
     });
 
+    const totalsAndPaidByTransno = new Map();
+
     const headers = [
       'TRANSNO',
       'SALESDATE',
@@ -2084,6 +3077,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       'EMPNO',
       'ITEMS',
       'TOTAL (PHP)',
+      'BALANCE',
       'STATUS',
       ...(showStamp ? ['STAMP'] : []),
       'ACTIONS',
@@ -2099,7 +3093,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const trs = filteredRows
       .map((row) => {
         const isDeleted = Boolean(row.is_deleted);
-        const items = detailsByTransno.get(String(row.transno || '')) || [];
+        const tno = String(row.transno || '');
+        const items = detailsByTransno.get(tno) || [];
         let saleTotal = 0;
         for (const it of items) {
           const unitPrice = getPriceForProductOnDate(
@@ -2108,33 +3103,38 @@ document.addEventListener('DOMContentLoaded', async () => {
           );
           if (unitPrice !== null) saleTotal += Number(it.quantity || 0) * unitPrice;
         }
+        const paidTotal = paidByTransno.get(tno) || 0;
+        const balance = Math.max(0, saleTotal - paidTotal);
+        totalsAndPaidByTransno.set(tno, { saleTotal, paidTotal });
 
         const statusBadge = isDeleted
           ? '<span style="padding:0.15rem 0.45rem;border-radius:4px;font-size:0.72rem;background:#451A1A;color:#FCA5A5;">DELETED</span>'
           : '<span style="padding:0.15rem 0.45rem;border-radius:4px;font-size:0.72rem;background:#064E3B;color:#6EE7B7;">ACTIVE</span>';
 
         const actionButtons = [
-          `<button type="button" class="sale-items-btn" data-transno="${escapeHtml(row.transno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;cursor:pointer;">Items</button>`,
+          `<button type="button" class="sale-items-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;cursor:pointer;">Items</button>`,
+          `<button type="button" class="sale-pay-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #047857;background:#064E3B;color:#A7F3D0;cursor:pointer;">Pay / Bal</button>`,
         ];
         if (canDelete && !isDeleted) {
           actionButtons.push(
-            `<button type="button" class="sale-delete-btn" data-transno="${escapeHtml(row.transno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>`
+            `<button type="button" class="sale-delete-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>`
           );
         }
         if (canRestore && isDeleted) {
           actionButtons.push(
-            `<button type="button" class="sale-restore-btn" data-transno="${escapeHtml(row.transno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #065F46;background:#064E3B;color:#A7F3D0;cursor:pointer;">Restore</button>`
+            `<button type="button" class="sale-restore-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #065F46;background:#064E3B;color:#A7F3D0;cursor:pointer;">Restore</button>`
           );
         }
 
         return `
           <tr>
-            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.transno)}</td>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(tno)}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.salesdate || '')}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.custno || '')}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.empno || '')}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(items.length)}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#A7F3D0;font-weight:500;">${escapeHtml(formatPhp(saleTotal))}</td>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:${balance > 0 ? '#FBBF24' : '#9CA3AF'};">${escapeHtml(formatPhp(balance))}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${statusBadge}</td>
             ${
               showStamp
@@ -2171,7 +3171,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     wrapEl.querySelectorAll('.sale-items-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rec = rowByTransno.get(btn.dataset.transno);
-        if (rec) openSaleDetailsModal(rec, priceByProdcode);
+        if (rec) openSaleDetailsModal(rec, priceByProdcode, prodData || []);
+      });
+    });
+
+    wrapEl.querySelectorAll('.sale-pay-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tno = btn.dataset.transno;
+        const rec = rowByTransno.get(tno);
+        const amounts = totalsAndPaidByTransno.get(tno) || { saleTotal: 0, paidTotal: 0 };
+        if (rec) openPaymentBalanceModal(rec, amounts.saleTotal, amounts.paidTotal);
       });
     });
 
@@ -2237,10 +3246,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // ---------------- REPORTS MODULE ----------------
+  // ---------------- REPORTS MODULE (7 BUSINESS REPORTS + PRINT/PDF + AUDIT LOG) ----------------
   let reportState = {
-    tableFilter: 'ALL',
-    actionFilter: 'ALL',
+    reportKey: 'product_master',
+    dateFrom: '',
+    dateTo: '',
+    topN: 10,
+    auditTableFilter: 'ALL',
+    auditActionFilter: 'ALL',
   };
 
   async function renderReportsModule() {
@@ -2250,80 +3263,295 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    panelDescription.textContent = 'Filter audit log entries by table or action and export CSV.';
+    const isSuperadmin = currentRole === 'superadmin';
+    panelDescription.textContent =
+      'Run the 7 operational reports (with date range & Top N filters), export CSV, or print / save as PDF.';
 
     tableContainer.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+      <div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
         <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
-          <select id="rep-table-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="ALL" ${reportState.tableFilter === 'ALL' ? 'selected' : ''}>All Tables</option>
-            <option value="customer" ${reportState.tableFilter === 'customer' ? 'selected' : ''}>customer</option>
-            <option value="product" ${reportState.tableFilter === 'product' ? 'selected' : ''}>product</option>
-            <option value="pricehist" ${reportState.tableFilter === 'pricehist' ? 'selected' : ''}>pricehist</option>
-            <option value="employee" ${reportState.tableFilter === 'employee' ? 'selected' : ''}>employee</option>
-            <option value="sales" ${reportState.tableFilter === 'sales' ? 'selected' : ''}>sales</option>
-            <option value="salesdetail" ${reportState.tableFilter === 'salesdetail' ? 'selected' : ''}>salesdetail</option>
+          <select id="rep-type-select" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="product_master" ${reportState.reportKey === 'product_master' ? 'selected' : ''}>1. Product Master List</option>
+            <option value="active_employees" ${reportState.reportKey === 'active_employees' ? 'selected' : ''}>2. Active Employees</option>
+            <option value="all_employees" ${reportState.reportKey === 'all_employees' ? 'selected' : ''}>3. All Employees</option>
+            <option value="employee_job_history" ${reportState.reportKey === 'employee_job_history' ? 'selected' : ''}>4. Employee Job History</option>
+            <option value="top_customers" ${reportState.reportKey === 'top_customers' ? 'selected' : ''}>5. Top Customers</option>
+            <option value="top_products" ${reportState.reportKey === 'top_products' ? 'selected' : ''}>6. Top Products</option>
+            <option value="top_sales" ${reportState.reportKey === 'top_sales' ? 'selected' : ''}>7. Top Sales</option>
           </select>
-          <select id="rep-action-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="ALL" ${reportState.actionFilter === 'ALL' ? 'selected' : ''}>All Actions</option>
-            <option value="INSERT" ${reportState.actionFilter === 'INSERT' ? 'selected' : ''}>INSERT</option>
-            <option value="UPDATE" ${reportState.actionFilter === 'UPDATE' ? 'selected' : ''}>UPDATE</option>
-            <option value="SOFT_DELETE" ${reportState.actionFilter === 'SOFT_DELETE' ? 'selected' : ''}>SOFT_DELETE</option>
-            <option value="RESTORE" ${reportState.actionFilter === 'RESTORE' ? 'selected' : ''}>RESTORE</option>
-          </select>
+          <input type="date" id="rep-date-from" value="${escapeHtml(reportState.dateFrom)}" title="From Date" style="padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
+          <input type="date" id="rep-date-to" value="${escapeHtml(reportState.dateTo)}" title="To Date" style="padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
+          <input type="number" id="rep-top-n" min="1" max="100" value="${escapeHtml(reportState.topN)}" title="Top N" style="width:74px;padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
         </div>
-        <button type="button" id="rep-export-csv-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;font-size:0.8rem;font-weight:500;cursor:pointer;">Export CSV</button>
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+          <button type="button" id="rep-print-pdf-btn" style="padding:0.45rem 0.8rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">Print / Save PDF</button>
+          <button type="button" id="rep-export-csv-btn" style="padding:0.45rem 0.8rem;border-radius:6px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;font-size:0.8rem;font-weight:500;cursor:pointer;">Export CSV</button>
+        </div>
       </div>
-      <div id="rep-table-wrap"><p class="ledger-empty-copy">Loading report entries...</p></div>
+      <div id="rep-table-wrap"><p class="ledger-empty-copy">Generating report...</p></div>
+      ${
+        isSuperadmin
+          ? `
+        <div style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid #23252C;">
+          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;justify-content:space-between;margin-bottom:0.75rem;">
+            <h3 style="margin:0;font-size:0.95rem;color:#F9FAFB;">Superadmin Audit Log Viewer</h3>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <select id="rep-table-filter" style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;">
+                <option value="ALL" ${reportState.auditTableFilter === 'ALL' ? 'selected' : ''}>All Tables</option>
+                <option value="customer" ${reportState.auditTableFilter === 'customer' ? 'selected' : ''}>customer</option>
+                <option value="product" ${reportState.auditTableFilter === 'product' ? 'selected' : ''}>product</option>
+                <option value="pricehist" ${reportState.auditTableFilter === 'pricehist' ? 'selected' : ''}>pricehist</option>
+                <option value="employee" ${reportState.auditTableFilter === 'employee' ? 'selected' : ''}>employee</option>
+                <option value="sales" ${reportState.auditTableFilter === 'sales' ? 'selected' : ''}>sales</option>
+                <option value="salesdetail" ${reportState.auditTableFilter === 'salesdetail' ? 'selected' : ''}>salesdetail</option>
+                <option value="user_permission" ${reportState.auditTableFilter === 'user_permission' ? 'selected' : ''}>user_permission</option>
+              </select>
+              <select id="rep-action-filter" style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;">
+                <option value="ALL" ${reportState.auditActionFilter === 'ALL' ? 'selected' : ''}>All Actions</option>
+                <option value="INSERT" ${reportState.auditActionFilter === 'INSERT' ? 'selected' : ''}>INSERT</option>
+                <option value="UPDATE" ${reportState.auditActionFilter === 'UPDATE' ? 'selected' : ''}>UPDATE</option>
+                <option value="EDIT" ${reportState.auditActionFilter === 'EDIT' ? 'selected' : ''}>EDIT</option>
+                <option value="SOFT_DELETE" ${reportState.auditActionFilter === 'SOFT_DELETE' ? 'selected' : ''}>SOFT_DELETE</option>
+                <option value="RESTORE" ${reportState.auditActionFilter === 'RESTORE' ? 'selected' : ''}>RESTORE</option>
+              </select>
+            </div>
+          </div>
+          <div id="rep-audit-wrap"><p class="ledger-empty-copy">Loading audit entries...</p></div>
+        </div>
+      `
+          : ''
+      }
     `;
 
     const wrapEl = document.getElementById('rep-table-wrap');
-    let query = supabaseClient.from('audit_log').select('*').order('action_at', { ascending: false }).limit(100);
-    if (reportState.tableFilter !== 'ALL') {
-      query = query.eq('table_name', reportState.tableFilter);
-    }
-    if (reportState.actionFilter !== 'ALL') {
-      query = query.eq('action', reportState.actionFilter);
+    const topN = Math.max(1, Number(reportState.topN) || 10);
+
+    let reportCols = [];
+    let reportRows = [];
+
+    if (reportState.reportKey === 'product_master') {
+      const [{ data: prods }, { data: prices }] = await Promise.all([
+        supabaseClient.from('product').select('*').eq('is_deleted', false).order('prodcode', { ascending: true }),
+        supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
+      ]);
+      const pMap = new Map();
+      for (const ph of prices || []) {
+        if (!pMap.has(String(ph.prodcode))) pMap.set(String(ph.prodcode), []);
+        pMap.get(String(ph.prodcode)).push(ph);
+      }
+      reportCols = ['prodcode', 'description', 'unit', 'current_price', 'effdate'];
+      reportRows = (prods || []).map((p) => {
+        const cur = resolveCurrentPriceEntry(pMap.get(String(p.prodcode)) || []);
+        return {
+          prodcode: p.prodcode,
+          description: p.description || '',
+          unit: p.unit || '',
+          current_price: cur ? formatPhp(cur.unitprice) : '—',
+          effdate: cur?.effdate || '—',
+        };
+      });
+    } else if (reportState.reportKey === 'active_employees' || reportState.reportKey === 'all_employees') {
+      let q = supabaseClient.from('employee').select('*').order('empno', { ascending: true });
+      if (reportState.reportKey === 'active_employees') {
+        q = q.eq('is_deleted', false);
+      }
+      const { data: emps } = await q;
+      reportCols = ['empno', 'lastname', 'firstname', 'gender', 'hiredate', 'sepdate', 'status'];
+      reportRows = (emps || []).map((e) => ({
+        empno: e.empno,
+        lastname: e.lastname || '',
+        firstname: e.firstname || '',
+        gender: String(e.gender || '').trim(),
+        hiredate: e.hiredate || '',
+        sepdate: e.sepdate || '',
+        status: e.is_deleted ? 'DELETED' : 'ACTIVE',
+      }));
+    } else if (reportState.reportKey === 'employee_job_history') {
+      if (!hasJobHistoryRight()) {
+        wrapEl.innerHTML = '<p class="ledger-empty-copy">Access denied: Missing View Job History right.</p>';
+      } else {
+        const { data: jh } = await safeSelectTable(supabaseClient, 'jobhist', (q) => q.order('effdate', { ascending: false }));
+        reportCols = ['empno', 'effdate', 'deptcode', 'jobcode', 'salary'];
+        reportRows = (jh || [])
+          .filter((r) => !r.is_deleted)
+          .filter((r) => (!reportState.dateFrom || String(r.effdate || '') >= reportState.dateFrom) && (!reportState.dateTo || String(r.effdate || '') <= reportState.dateTo))
+          .map((r) => ({
+            empno: r.empno,
+            effdate: r.effdate || '',
+            deptcode: r.deptcode || r.deptno || '—',
+            jobcode: r.jobcode || r.jobno || '—',
+            salary: r.salary !== null && r.salary !== undefined ? formatPhp(r.salary) : '—',
+          }));
+      }
+    } else {
+      const [{ data: salesRows }, { data: detailRows }, { data: priceRows }, { data: custRows }, { data: prodRows }] =
+        await Promise.all([
+          supabaseClient.from('sales').select('*').eq('is_deleted', false),
+          supabaseClient.from('salesdetail').select('*').eq('is_deleted', false),
+          supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
+          supabaseClient.from('customer').select('custno, custname'),
+          supabaseClient.from('product').select('prodcode, description'),
+        ]);
+
+      const filteredSales = (salesRows || []).filter((s) => {
+        const dt = String(s.salesdate || '');
+        if (reportState.dateFrom && dt < reportState.dateFrom) return false;
+        if (reportState.dateTo && dt > reportState.dateTo) return false;
+        return true;
+      });
+
+      const saleByTransno = new Map(filteredSales.map((s) => [String(s.transno), s]));
+      const custNameByNo = new Map((custRows || []).map((c) => [String(c.custno), c.custname || '']));
+      const prodDescByCode = new Map((prodRows || []).map((p) => [String(p.prodcode), p.description || '']));
+      const priceMap = new Map();
+      for (const ph of priceRows || []) {
+        if (!priceMap.has(String(ph.prodcode))) priceMap.set(String(ph.prodcode), []);
+        priceMap.get(String(ph.prodcode)).push(ph);
+      }
+
+      if (reportState.reportKey === 'top_customers') {
+        const agg = new Map();
+        for (const sd of detailRows || []) {
+          const sale = saleByTransno.get(String(sd.transno));
+          if (!sale) continue;
+          const cno = String(sale.custno || 'UNKNOWN');
+          const price = getPriceForProductOnDate(priceMap.get(String(sd.prodcode)) || [], sale.salesdate);
+          const amt = (price ?? 0) * Number(sd.quantity || 0);
+          agg.set(cno, (agg.get(cno) || 0) + amt);
+        }
+        reportCols = ['rank', 'custno', 'custname', 'total_sales'];
+        reportRows = Array.from(agg.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, topN)
+          .map(([cno, total], idx) => ({
+            rank: idx + 1,
+            custno: cno,
+            custname: custNameByNo.get(cno) || '—',
+            total_sales: formatPhp(total),
+          }));
+      } else if (reportState.reportKey === 'top_products') {
+        const agg = new Map();
+        for (const sd of detailRows || []) {
+          const sale = saleByTransno.get(String(sd.transno));
+          if (!sale) continue;
+          const pcode = String(sd.prodcode || 'UNKNOWN');
+          const qty = Number(sd.quantity || 0);
+          const price = getPriceForProductOnDate(priceMap.get(pcode) || [], sale.salesdate);
+          const amt = (price ?? 0) * qty;
+          const prev = agg.get(pcode) || { qty: 0, amt: 0 };
+          agg.set(pcode, { qty: prev.qty + qty, amt: prev.amt + amt });
+        }
+        reportCols = ['rank', 'prodcode', 'description', 'quantity_sold', 'total_sales'];
+        reportRows = Array.from(agg.entries())
+          .sort((a, b) => b[1].amt - a[1].amt)
+          .slice(0, topN)
+          .map(([pcode, info], idx) => ({
+            rank: idx + 1,
+            prodcode: pcode,
+            description: prodDescByCode.get(pcode) || '—',
+            quantity_sold: info.qty,
+            total_sales: formatPhp(info.amt),
+          }));
+      } else if (reportState.reportKey === 'top_sales') {
+        const totalsBySale = new Map();
+        for (const sd of detailRows || []) {
+          const sale = saleByTransno.get(String(sd.transno));
+          if (!sale) continue;
+          const price = getPriceForProductOnDate(priceMap.get(String(sd.prodcode)) || [], sale.salesdate);
+          const amt = (price ?? 0) * Number(sd.quantity || 0);
+          totalsBySale.set(String(sd.transno), (totalsBySale.get(String(sd.transno)) || 0) + amt);
+        }
+        reportCols = ['rank', 'transno', 'salesdate', 'custno', 'total_amount'];
+        reportRows = filteredSales
+          .map((s) => ({
+            transno: s.transno,
+            salesdate: s.salesdate || '',
+            custno: s.custno || '—',
+            total_amount: totalsBySale.get(String(s.transno)) || 0,
+          }))
+          .sort((a, b) => b.total_amount - a.total_amount)
+          .slice(0, topN)
+          .map((r, idx) => ({
+            rank: idx + 1,
+            transno: r.transno,
+            salesdate: r.salesdate,
+            custno: r.custno,
+            total_amount: formatPhp(r.total_amount),
+          }));
+      }
     }
 
-    const { data, error } = await query;
-    if (error) {
-      wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading report: ${escapeHtml(error.message)}</p>`;
-      return;
+    if (wrapEl && !(reportState.reportKey === 'employee_job_history' && !hasJobHistoryRight())) {
+      renderTable(wrapEl, reportRows, reportCols, currentRole);
     }
 
-    const rows = data || [];
-    renderTable(wrapEl, rows, MODULE_CONFIG.reports.columns, currentRole);
-
-    document.getElementById('rep-table-filter')?.addEventListener('change', (e) => {
-      reportState.tableFilter = e.target.value;
+    document.getElementById('rep-type-select')?.addEventListener('change', (e) => {
+      reportState.reportKey = e.target.value;
       renderReportsModule();
     });
-    document.getElementById('rep-action-filter')?.addEventListener('change', (e) => {
-      reportState.actionFilter = e.target.value;
+    document.getElementById('rep-date-from')?.addEventListener('change', (e) => {
+      reportState.dateFrom = e.target.value;
       renderReportsModule();
+    });
+    document.getElementById('rep-date-to')?.addEventListener('change', (e) => {
+      reportState.dateTo = e.target.value;
+      renderReportsModule();
+    });
+    document.getElementById('rep-top-n')?.addEventListener('change', (e) => {
+      reportState.topN = Math.max(1, Number(e.target.value) || 10);
+      renderReportsModule();
+    });
+    document.getElementById('rep-print-pdf-btn')?.addEventListener('click', () => {
+      window.print();
     });
     document.getElementById('rep-export-csv-btn')?.addEventListener('click', () => {
-      if (!rows.length) {
+      if (!reportRows.length) {
         showToast('No report rows to export.', 'error');
         return;
       }
-      const cols = MODULE_CONFIG.reports.columns;
       const csvLines = [
-        cols.join(','),
-        ...rows.map((r) =>
-          cols.map((c) => `"${String(r[c] ?? '').replaceAll('"', '""')}"`).join(',')
+        reportCols.join(','),
+        ...reportRows.map((r) =>
+          reportCols.map((c) => `"${String(r[c] ?? '').replaceAll('"', '""')}"`).join(',')
         ),
       ];
       const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `hope-erp-report-${todayIsoDate()}.csv`;
+      a.download = `${reportState.reportKey}-${todayIsoDate()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       showToast('Report CSV exported.', 'success');
     });
+
+    if (isSuperadmin) {
+      const auditWrap = document.getElementById('rep-audit-wrap');
+      let aQuery = supabaseClient.from('audit_log').select('*').order('action_at', { ascending: false }).limit(100);
+      if (reportState.auditTableFilter !== 'ALL') {
+        aQuery = aQuery.eq('table_name', reportState.auditTableFilter);
+      }
+      if (reportState.auditActionFilter !== 'ALL') {
+        aQuery = aQuery.eq('action', reportState.auditActionFilter);
+      }
+      const { data: aData, error: aErr } = await aQuery;
+      if (auditWrap) {
+        if (aErr) {
+          auditWrap.innerHTML = `<p class="ledger-empty-copy">Error loading audit log: ${escapeHtml(aErr.message)}</p>`;
+        } else {
+          renderTable(auditWrap, aData || [], MODULE_CONFIG.reports.columns, currentRole);
+        }
+      }
+
+      document.getElementById('rep-table-filter')?.addEventListener('change', (e) => {
+        reportState.auditTableFilter = e.target.value;
+        renderReportsModule();
+      });
+      document.getElementById('rep-action-filter')?.addEventListener('change', (e) => {
+        reportState.auditActionFilter = e.target.value;
+        renderReportsModule();
+      });
+    }
   }
 
   // ---------------- RIGHTS & USER MANAGEMENT ----------------
@@ -2681,7 +3909,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     tableContainer.innerHTML = '<p class="ledger-empty-copy">Querying Supabase PostgreSQL...</p>';
-    const { data, error } = await supabaseClient.from(cfg.source).select('*').limit(25);
+    let q = supabaseClient.from(cfg.source).select('*').limit(25);
+    if (cfg.source === 'audit_log') {
+      q = q.order('action_at', { ascending: false });
+      if (currentRole === 'user') {
+        q = q.neq('table_name', 'user_permission');
+      }
+    }
+    const { data, error } = await q;
 
     if (error) {
       panelDescription.textContent = `${cfg.desc} Note: ${error.message}`;
