@@ -89,7 +89,18 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="../config/env.local.js"></script>
+  <script>
+    // Load env.local.js only if present (avoids 404/MIME errors on production deployments)
+    (function loadOptionalLocalEnv() {
+      const isLocal =
+        window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      if (!isLocal) return;
+      const script = document.createElement('script');
+      script.src = '../config/env.local.js';
+      script.onerror = function () {};
+      document.head.appendChild(script);
+    })();
+  </script>
   <script type="module" src="../assets/js/session-guard.js"></script>
   <script>
     (function () {
@@ -122,25 +133,25 @@
         return 'user';
       }
 
+      function getActiveModuleName() {
+        const activeLink = document.querySelector('.sidebar-nav .sidebar-link.active[data-module]');
+        return (activeLink?.dataset?.module || 'overview').trim().toLowerCase();
+      }
+
       function isModuleAllowed(moduleKey) {
+        if (moduleKey === 'overview' || moduleKey === 'users' || moduleKey === 'reports') {
+          return true;
+        }
         const link = sidebarNav?.querySelector(`.sidebar-link[data-module="${moduleKey}"]`);
         if (!link) return false;
         return !link.hidden && link.style.display !== 'none';
       }
 
-      function applyRoleVisibility() {
+      function applyPanelAndKpiVisibility(moduleName) {
+        const activeModule = (moduleName || getActiveModuleName() || 'overview').trim().toLowerCase();
+        const isOverview = activeModule === 'overview';
         const role = resolveCurrentRole();
         const canViewAudit = role === 'superadmin' || role === 'admin';
-
-        if (auditPanel) {
-          auditPanel.hidden = !canViewAudit;
-          auditPanel.style.display = canViewAudit ? '' : 'none';
-        }
-      }
-
-      function applyModuleKpiVisibility(moduleName) {
-        const activeModule = (moduleName || 'overview').trim().toLowerCase();
-        const isOverview = activeModule === 'overview';
 
         if (kpiGrid) {
           kpiGrid.dataset.activeKpi = activeModule;
@@ -154,19 +165,25 @@
           card.style.display = show ? '' : 'none';
         });
 
-        applyRoleVisibility();
+        const showPanel = isOverview
+          ? canViewAudit
+          : isModuleAllowed(activeModule);
+
+        if (auditPanel) {
+          auditPanel.hidden = !showPanel;
+          auditPanel.style.display = showPanel ? '' : 'none';
+        }
       }
 
       function refreshCurrentTabVisibility() {
-        const activeLink = document.querySelector('.sidebar-nav .sidebar-link.active[data-module]');
-        applyModuleKpiVisibility(activeLink ? activeLink.dataset.module : 'overview');
+        applyPanelAndKpiVisibility(getActiveModuleName());
       }
 
       if (sidebarNav) {
         sidebarNav.addEventListener('click', (event) => {
           const link = event.target.closest('.sidebar-link[data-module]');
           if (!link) return;
-          applyModuleKpiVisibility(link.dataset.module);
+          applyPanelAndKpiVisibility(link.dataset.module);
         });
 
         if (typeof MutationObserver !== 'undefined') {
@@ -177,14 +194,14 @@
             attributes: true,
             attributeFilter: ['hidden', 'style', 'class'],
             childList: true,
-            subtree: true
+            subtree: true,
           });
         }
       }
 
       if (operatorBadge && typeof MutationObserver !== 'undefined') {
         const observer = new MutationObserver(() => {
-          applyRoleVisibility();
+          refreshCurrentTabVisibility();
         });
         observer.observe(operatorBadge, { childList: true, characterData: true, subtree: true });
       }
