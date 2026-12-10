@@ -173,10 +173,12 @@ function renderTable(container, rows, columns, role = 'user') {
     .join('');
 
   container.innerHTML = `
-    <table style="width:100%;border-collapse:collapse;">
-      <thead><tr>${ths}</tr></thead>
-      <tbody>${trs}</tbody>
-    </table>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;">
+        <thead><tr>${ths}</tr></thead>
+        <tbody>${trs}</tbody>
+      </table>
+    </div>
   `;
 }
 
@@ -501,8 +503,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const canRestore = hasCustomerRight('restore');
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent =
-      'Search, filter by payment term or lifecycle status, create/edit accounts, and soft-delete or restore records.';
+    panelDescription.textContent = MODULE_CONFIG.customers.desc;
 
     tableContainer.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
@@ -617,7 +618,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             ${
               showActionsCol
-                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;"><div style="display:flex;gap:0.35rem;flex-wrap:wrap;">${actionButtons.join('') || '<span style="color:#6B7280;font-size:0.75rem;">—</span>'}</div></td>`
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">${actionButtons.join('') || '<span style="color:#6B7280;font-size:0.75rem;">—</span>'}</div></td>`
                 : ''
             }
           </tr>
@@ -626,10 +627,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       .join('');
 
     wrapEl.innerHTML = `
-      <table style="width:100%;border-collapse:collapse;">
-        <thead><tr>${ths}</tr></thead>
-        <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching customer records found.</td></tr>`}</tbody>
-      </table>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead><tr>${ths}</tr></thead>
+          <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching customer records found.</td></tr>`}</tbody>
+        </table>
+      </div>
     `;
 
     const rowByCustno = new Map((data || []).map((r) => [String(r.custno), r]));
@@ -998,7 +1001,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               }
               ${
                 showPhActions
-                  ? `<td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.3rem;">${btns.join('')}</div></td>`
+                  ? `<td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.3rem;flex-wrap:nowrap;">${btns.join('')}</div></td>`
                   : ''
               }
             </tr>
@@ -1007,10 +1010,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         .join('');
 
       listWrap.innerHTML = `
-        <table style="width:100%;border-collapse:collapse;">
-          <thead><tr>${ths}</tr></thead>
-          <tbody>${trs}</tbody>
-        </table>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead><tr>${ths}</tr></thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>
       `;
 
       const rowMap = new Map();
@@ -1149,8 +1154,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const canViewPrice = hasPriceRight('view');
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent =
-      'Search SKUs, filter by unit or lifecycle status, view current PHP prices, inspect or manage price history, and manage products.';
+    panelDescription.textContent = MODULE_CONFIG.products.desc;
 
     tableContainer.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
@@ -1294,7 +1298,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             ${
               showActionsCol
-                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;"><div style="display:flex;gap:0.35rem;flex-wrap:wrap;">${actionButtons.join('') || '<span style="color:#6B7280;font-size:0.75rem;">—</span>'}</div></td>`
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">${actionButtons.join('') || '<span style="color:#6B7280;font-size:0.75rem;">—</span>'}</div></td>`
                 : ''
             }
           </tr>
@@ -1303,10 +1307,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       .join('');
 
     wrapEl.innerHTML = `
-      <table style="width:100%;border-collapse:collapse;">
-        <thead><tr>${ths}</tr></thead>
-        <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching product records found.</td></tr>`}</tbody>
-      </table>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead><tr>${ths}</tr></thead>
+          <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching product records found.</td></tr>`}</tbody>
+        </table>
+      </div>
     `;
 
     const rowByProdcode = new Map((prodData || []).map((r) => [String(r.prodcode), r]));
@@ -1510,7 +1516,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               <td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;font-size:0.8rem;color:#A7F3D0;font-weight:500;">${escapeHtml(salVal !== null && salVal !== undefined ? formatPhp(salVal) : '—')}</td>
               ${
                 canEditJh
-                  ? `<td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.3rem;">
+                  ? `<td style="padding:0.48rem 0.65rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.3rem;flex-wrap:nowrap;">
                       <button type="button" class="jh-edit-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>
                       <button type="button" class="jh-del-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>
                     </div></td>`
@@ -1523,18 +1529,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       bodyEl.innerHTML = `
         ${addFormHtml}
-        <table style="width:100%;border-collapse:collapse;">
-          <thead>
-            <tr>
-              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">EFFDATE</th>
-              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">DEPT</th>
-              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">JOB</th>
-              <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">SALARY</th>
-              ${canEditJh ? '<th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">ACTIONS</th>' : ''}
-            </tr>
-          </thead>
-          <tbody>${rowsHtml || '<tr><td colspan="5" style="padding:0.7rem;color:#9CA3AF;">No job history entries found.</td></tr>'}</tbody>
-        </table>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">EFFDATE</th>
+                <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">DEPT</th>
+                <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">JOB</th>
+                <th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">SALARY</th>
+                ${canEditJh ? '<th style="text-align:left;padding:0.48rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>${rowsHtml || '<tr><td colspan="5" style="padding:0.7rem;color:#9CA3AF;">No job history entries found.</td></tr>'}</tbody>
+          </table>
+        </div>
       `;
 
       const rowMap = new Map();
@@ -1951,8 +1959,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const canViewJh = hasJobHistoryRight();
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent =
-      'Manage employees, departments, jobs, job history/salaries, and lifecycle actions.';
+    panelDescription.textContent = MODULE_CONFIG.employees.desc;
 
     const tabBtnStyle = (active) =>
       `padding:0.35rem 0.75rem;border-radius:6px;border:1px solid ${active ? '#3B82F6' : '#2A2D37'};background:${active ? '#172554' : '#0F1117'};color:${active ? '#BFDBFE' : '#9CA3AF'};font-size:0.78rem;font-weight:500;cursor:pointer;`;
@@ -2000,7 +2007,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(name)}</td>
               ${
                 canEdit || canDelete
-                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.35rem;">
+                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">
                       ${canEdit ? `<button type="button" class="dept-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
                       ${canDelete ? `<button type="button" class="dept-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
                     </div></td>`
@@ -2016,16 +2023,18 @@ document.addEventListener('DOMContentLoaded', async () => {
           <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
           ${canAdd ? '<button type="button" id="dept-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Department</button>' : ''}
         </div>
-        <table style="width:100%;border-collapse:collapse;">
-          <thead>
-            <tr>
-              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPT CODE</th>
-              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPARTMENT NAME</th>
-              ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
-            </tr>
-          </thead>
-          <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No departments found.</td></tr>'}</tbody>
-        </table>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPT CODE</th>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPARTMENT NAME</th>
+                ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No departments found.</td></tr>'}</tbody>
+          </table>
+        </div>
       `;
 
       const deptMap = new Map(activeDepts.map((d) => [String(d.deptcode ?? d.deptno ?? ''), d]));
@@ -2072,7 +2081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(title)}</td>
               ${
                 canEdit || canDelete
-                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.35rem;">
+                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">
                       ${canEdit ? `<button type="button" class="job-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
                       ${canDelete ? `<button type="button" class="job-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
                     </div></td>`
@@ -2088,16 +2097,18 @@ document.addEventListener('DOMContentLoaded', async () => {
           <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
           ${canAdd ? '<button type="button" id="job-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Job</button>' : ''}
         </div>
-        <table style="width:100%;border-collapse:collapse;">
-          <thead>
-            <tr>
-              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB CODE</th>
-              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB TITLE</th>
-              ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
-            </tr>
-          </thead>
-          <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No jobs found.</td></tr>'}</tbody>
-        </table>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB CODE</th>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB TITLE</th>
+                ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No jobs found.</td></tr>'}</tbody>
+          </table>
+        </div>
       `;
 
       const jobMap = new Map(activeJobs.map((j) => [String(j.jobcode ?? j.jobno ?? ''), j]));
@@ -2272,7 +2283,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             ${
               showActionsCol
-                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;"><div style="display:flex;gap:0.35rem;flex-wrap:wrap;">${actionButtons.join('') || '<span style="color:#6B7280;font-size:0.75rem;">—</span>'}</div></td>`
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">${actionButtons.join('') || '<span style="color:#6B7280;font-size:0.75rem;">—</span>'}</div></td>`
                 : ''
             }
           </tr>
@@ -2281,10 +2292,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       .join('');
 
     wrapEl.innerHTML = `
-      <table style="width:100%;border-collapse:collapse;">
-        <thead><tr>${ths}</tr></thead>
-        <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching employee records found.</td></tr>`}</tbody>
-      </table>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead><tr>${ths}</tr></thead>
+          <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching employee records found.</td></tr>`}</tbody>
+        </table>
+      </div>
     `;
 
     const rowByEmpno = new Map((data || []).map((r) => [String(r.empno), r]));
@@ -2717,7 +2730,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               <td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#A7F3D0;font-weight:500;">${escapeHtml(lineTotal !== null ? formatPhp(lineTotal) : '—')}</td>
               ${
                 canEditItems && !saleRow.is_deleted
-                  ? `<td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;"><div style="display:flex;gap:0.3rem;">
+                  ? `<td style="padding:0.5rem 0.7rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.3rem;flex-wrap:nowrap;">
                       <button type="button" class="sd-edit-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit Qty</button>
                       <button type="button" class="sd-del-btn" data-key="${escapeHtml(key)}" style="padding:0.2rem 0.45rem;font-size:0.72rem;border-radius:4px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Remove</button>
                     </div></td>`
@@ -2729,18 +2742,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         .join('');
 
       listWrap.innerHTML = `
-        <table style="width:100%;border-collapse:collapse;">
-          <thead>
-            <tr>
-              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">PRODCODE</th>
-              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">QUANTITY</th>
-              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">UNIT PRICE</th>
-              <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">LINE AMOUNT</th>
-              ${canEditItems && !saleRow.is_deleted ? '<th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">ACTIONS</th>' : ''}
-            </tr>
-          </thead>
-          <tbody>${trs}</tbody>
-        </table>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">PRODCODE</th>
+                <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">QUANTITY</th>
+                <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">UNIT PRICE</th>
+                <th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">LINE AMOUNT</th>
+                ${canEditItems && !saleRow.is_deleted ? '<th style="text-align:left;padding:0.5rem 0.7rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.74rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>
         <div style="margin-top:0.8rem;text-align:right;font-size:0.9rem;font-weight:600;color:#A7F3D0;">
           Transaction Total: ${escapeHtml(formatPhp(grandTotal))}
         </div>
@@ -2913,16 +2928,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         })
         .join('');
       listEl.innerHTML = `
-        <table style="width:100%;border-collapse:collapse;">
-          <thead>
-            <tr>
-              <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">DATE</th>
-              <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">AMOUNT</th>
-              <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">METHOD / REF</th>
-            </tr>
-          </thead>
-          <tbody>${trs}</tbody>
-        </table>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">DATE</th>
+                <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">AMOUNT</th>
+                <th style="text-align:left;padding:0.45rem 0.65rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.73rem;text-transform:uppercase;">METHOD / REF</th>
+              </tr>
+            </thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>
       `;
     }
 
@@ -2975,8 +2992,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const canRestore = hasSalesRight('restore');
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent =
-      'Search sales transactions, create new sales with line items, record payments & view balances, and soft-delete or restore records.';
+    panelDescription.textContent = MODULE_CONFIG.sales.desc;
 
     tableContainer.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
@@ -3145,17 +3161,19 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.stamp || '')}</td>`
                 : ''
             }
-            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;"><div style="display:flex;gap:0.35rem;flex-wrap:wrap;">${actionButtons.join('')}</div></td>
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">${actionButtons.join('')}</div></td>
           </tr>
         `;
       })
       .join('');
 
     wrapEl.innerHTML = `
-      <table style="width:100%;border-collapse:collapse;">
-        <thead><tr>${ths}</tr></thead>
-        <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching sales records found.</td></tr>`}</tbody>
-      </table>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead><tr>${ths}</tr></thead>
+          <tbody>${trs || `<tr><td colspan="${headers.length}" style="padding:0.75rem;color:#9CA3AF;">No matching sales records found.</td></tr>`}</tbody>
+        </table>
+      </div>
     `;
 
     const rowByTransno = new Map((saleData || []).map((r) => [String(r.transno), r]));
@@ -3268,8 +3286,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const isSuperadmin = currentRole === 'superadmin';
-    panelDescription.textContent =
-      'Run the 7 operational reports (with date range & Top N filters), export CSV, or print / save as PDF.';
+    panelDescription.textContent = MODULE_CONFIG.reports.desc;
 
     tableContainer.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
@@ -3378,11 +3395,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         reportCols = ['empno', 'effdate', 'deptcode', 'jobcode', 'salary'];
         reportRows = (jh || [])
           .filter((r) => !r.is_deleted)
-          .filter(
-            (r) =>
-              (!reportState.dateFrom || String(r.effdate || '') >= reportState.dateFrom) &&
-              (!reportState.dateTo || String(r.effdate || '') <= reportState.dateTo)
-          )
+          .filter((r) => (!reportState.dateFrom || String(r.effdate || '') >= reportState.dateFrom) && (!reportState.dateTo || String(r.effdate || '') <= reportState.dateTo))
           .map((r) => ({
             empno: r.empno,
             effdate: r.effdate || '',
@@ -3565,7 +3578,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ---------------- RIGHTS & USER MANAGEMENT ----------------
   function openRightsDialog(user, currentRights, modulesCatalog) {
     document.getElementById('rights-modal-overlay')?.remove();
-    const selected = new Set(currentRights || []);
+
+    const isTargetSuperadmin = normalizeRole(user?.role) === 'superadmin';
+    const allCatalogRights = (modulesCatalog || []).flatMap((m) => m.rights || []);
+    const selected = new Set(
+      isTargetSuperadmin ? allCatalogRights : (currentRights || [])
+    );
 
     const overlay = document.createElement('div');
     overlay.id = 'rights-modal-overlay';
@@ -3619,6 +3637,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
         <button type="button" id="rights-close-btn" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.3rem 0.65rem;cursor:pointer;">Close</button>
       </div>
+      <div style="display:flex;gap:0.5rem;margin-bottom:0.75rem;">
+        <button type="button" id="rights-all-global-btn" style="padding:0.3rem 0.65rem;font-size:0.76rem;border-radius:5px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;cursor:pointer;">Select All Modules</button>
+        <button type="button" id="rights-none-global-btn" style="padding:0.3rem 0.65rem;font-size:0.76rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Clear All</button>
+      </div>
       <div id="rights-modal-msg" style="font-size:0.8rem;margin-bottom:0.65rem;color:#FCA5A5;"></div>
       <div>${moduleSectionsHtml}</div>
       <div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:1rem;">
@@ -3637,6 +3659,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         modToggle.checked = modCbs.every((cb) => cb.checked);
       }
     }
+
+    function syncAllModules() {
+      (modulesCatalog || []).forEach((mod) => syncModuleCheckbox(mod.key));
+    }
+
+    modal.querySelector('#rights-all-global-btn')?.addEventListener('click', () => {
+      modal.querySelectorAll('.right-cb').forEach((cb) => {
+        cb.checked = true;
+      });
+      syncAllModules();
+    });
+
+    modal.querySelector('#rights-none-global-btn')?.addEventListener('click', () => {
+      modal.querySelectorAll('.right-cb').forEach((cb) => {
+        cb.checked = false;
+      });
+      syncAllModules();
+    });
 
     modal.querySelectorAll('.mod-toggle-cb').forEach((toggle) => {
       toggle.addEventListener('change', () => {
@@ -3763,8 +3803,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(u.email)}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(u.role)}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(u.status)}</td>
-            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">
-              <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;white-space:nowrap;">
+              <div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">
                 ${approveBtn}
                 ${roleBtn}
                 ${blockBtn}
@@ -3779,18 +3819,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     tableContainer.innerHTML = `
       <div id="um-feedback" style="font-size:0.8rem;margin-bottom:0.75rem;color:#6EE7B7;"></div>
-      <table style="width:100%;border-collapse:collapse;">
-        <thead>
-          <tr>
-            <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Name</th>
-            <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Email</th>
-            <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Role</th>
-            <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Status</th>
-            <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Actions</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml || '<tr><td colspan="5" style="padding:0.75rem;color:#9CA3AF;">No users found.</td></tr>'}</tbody>
-      </table>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Name</th>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Email</th>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Role</th>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Status</th>
+              <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml || '<tr><td colspan="5" style="padding:0.75rem;color:#9CA3AF;">No users found.</td></tr>'}</tbody>
+        </table>
+      </div>
     `;
 
     const feedbackEl = document.getElementById('um-feedback');
@@ -3875,6 +3917,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function loadModuleRows(moduleKey) {
+    const cfg = MODULE_CONFIG[moduleKey] || MODULE_CONFIG.overview;
+    if (moduleTitle) moduleTitle.innerHTML = cfg.title;
+    if (panelHeading) panelHeading.textContent = cfg.panel;
+    if (panelTag) panelTag.textContent = cfg.tag;
+    if (panelDescription) panelDescription.textContent = cfg.desc;
+
     if (moduleKey === 'users') {
       await renderUserManagement();
       return;
@@ -3900,18 +3948,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    const cfg = MODULE_CONFIG[moduleKey] || MODULE_CONFIG.overview;
-
     if (moduleKey === 'overview' && currentRole === 'user') {
       if (panelHeading) panelHeading.textContent = 'Workspace Summary';
       if (panelTag) panelTag.textContent = 'USER_VIEW';
-      panelDescription.textContent = 'Select a permitted module from the sidebar to view active records.';
+      if (panelDescription) panelDescription.textContent = 'Select a permitted module from the sidebar to view active records.';
       tableContainer.innerHTML = '';
       return;
     }
 
     if (!supabaseClient) {
-      panelDescription.textContent = `${cfg.desc} (Supabase client not initialized.)`;
+      if (panelDescription) panelDescription.textContent = `${cfg.desc} (Supabase client not initialized.)`;
       tableContainer.innerHTML = '';
       return;
     }
@@ -3927,12 +3973,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const { data, error } = await q;
 
     if (error) {
-      panelDescription.textContent = `${cfg.desc} Note: ${error.message}`;
+      if (panelDescription) panelDescription.textContent = `${cfg.desc} Note: ${error.message}`;
       tableContainer.innerHTML = '';
       return;
     }
 
-    panelDescription.textContent = cfg.desc;
+    if (panelDescription) panelDescription.textContent = cfg.desc;
     renderTable(tableContainer, data, cfg.columns, currentRole);
   }
 
@@ -3950,6 +3996,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (moduleTitle) moduleTitle.innerHTML = cfg.title;
       if (panelHeading) panelHeading.textContent = cfg.panel;
       if (panelTag) panelTag.textContent = cfg.tag;
+      if (panelDescription) panelDescription.textContent = cfg.desc;
       window.dispatchEvent(new CustomEvent('hope:module-changed', { detail: { module: key } }));
       await loadModuleRows(key);
     });
