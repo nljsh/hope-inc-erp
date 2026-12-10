@@ -247,8 +247,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const userRightsSet = new Set((permState.rights || []).map((r) => String(r).trim().toLowerCase()));
 
   function hasModuleRight(modulePrefixes, action) {
-    if (currentRole === 'superadmin' || currentRole === 'admin') return true;
-    if (!userRightsSet.size) return true;
+    if (currentRole === 'superadmin') return true;
+    if (!userRightsSet.size) return false;
     const prefixes = Array.isArray(modulePrefixes) ? modulePrefixes : [modulePrefixes];
     return prefixes.some(
       (prefix) =>
@@ -257,8 +257,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function hasExplicitOrGrantedRight(candidates) {
-    if (currentRole === 'superadmin' || currentRole === 'admin') return true;
-    if (!userRightsSet.size) return true;
+    if (currentRole === 'superadmin') return true;
+    if (!userRightsSet.size) return false;
     return candidates.some((code) => userRightsSet.has(String(code).toLowerCase()));
   }
 
@@ -352,6 +352,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const el = document.getElementById(id);
       if (el) el.textContent = String(val);
     });
+  }
+
+  let renderToken = 0;
+  function nextRenderToken() {
+    renderToken += 1;
+    return renderToken;
   }
 
   // ---------------- CUSTOMER MODULE ----------------
@@ -485,6 +491,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function renderCustomerModule() {
+    const token = nextRenderToken();
     if (!hasCustomerRight('view')) {
       panelDescription.textContent = 'Access denied: Missing customers.view permission.';
       tableContainer.innerHTML = '';
@@ -547,6 +554,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const { data, error } = await query;
+    if (token !== renderToken) return;
+
     if (error) {
       wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading customers: ${escapeHtml(error.message)}</p>`;
       return;
@@ -1135,6 +1144,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function renderProductModule() {
+    const token = nextRenderToken();
     if (!hasProductRight('view')) {
       panelDescription.textContent = 'Access denied: Missing products.view permission.';
       tableContainer.innerHTML = '';
@@ -1195,6 +1205,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         ? supabaseClient.from('pricehist').select('*').order('effdate', { ascending: false }).limit(1000)
         : Promise.resolve({ data: [], error: null }),
     ]);
+
+    if (token !== renderToken) return;
 
     if (prodErr) {
       wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading products: ${escapeHtml(prodErr.message)}</p>`;
@@ -1940,6 +1952,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function renderEmployeeModule() {
+    const token = nextRenderToken();
     if (!hasEmployeeRight('view')) {
       panelDescription.textContent = 'Access denied: Missing employees.view permission.';
       tableContainer.innerHTML = '';
@@ -1992,6 +2005,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const { data: deptRows, error: deptErr } = await safeSelectTable(supabaseClient, 'department', (q) =>
         q.order('deptcode', { ascending: true }).limit(100)
       );
+      if (token !== renderToken) return;
       if (deptErr) {
         subWrap.innerHTML = `<p class="ledger-empty-copy">Departments table unavailable: ${escapeHtml(deptErr.message)}</p>`;
         return;
@@ -2066,6 +2080,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const { data: jobRows, error: jobErr } = await safeSelectTable(supabaseClient, 'job', (q) =>
         q.order('jobcode', { ascending: true }).limit(100)
       );
+      if (token !== renderToken) return;
       if (jobErr) {
         subWrap.innerHTML = `<p class="ledger-empty-copy">Jobs table unavailable: ${escapeHtml(jobErr.message)}</p>`;
         return;
@@ -2182,6 +2197,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       safeSelectTable(supabaseClient, 'job'),
       canViewJh ? safeSelectTable(supabaseClient, 'jobhistory', (q) => q.order('effdate', { ascending: false })) : Promise.resolve({ data: [] }),
     ]);
+
+    if (token !== renderToken) return;
 
     if (error) {
       wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading employees: ${escapeHtml(error.message)}</p>`;
@@ -2475,7 +2492,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             <button type="button" id="sale-add-line-btn" style="padding:0.25rem 0.6rem;font-size:0.75rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">+ Add Line</button>
           </div>
           <div id="sale-lines-container" style="display:grid;gap:0.5rem;"></div>
-          <div id="sale-total-preview" style="margin-top:0.7rem;text-align:right;font-size:0.88rem;font-weight:600;color:#A7F3D0;">Estimated Total: ₱0.00</div>
+          <div id="sale-total-preview" style="margin-top:0.7rem;text-align:right;font-size:0.88rem;font-weight:600;color:#A7F3D0;">Estimated Total: ${escapeHtml(formatPhp(0))}</div>
         </div>
 
         <div id="sale-form-msg" style="font-size:0.8rem;min-height:18px;color:#FCA5A5;"></div>
@@ -2975,6 +2992,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function renderSalesModule() {
+    const token = nextRenderToken();
     if (!hasSalesRight('view')) {
       panelDescription.textContent = 'Access denied: Missing sales.view permission.';
       tableContainer.innerHTML = '';
@@ -3048,6 +3066,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       supabaseClient.from('product').select('prodcode, description, unit').eq('is_deleted', false).limit(300),
       safeSelectTable(supabaseClient, 'payment'),
     ]);
+
+    if (token !== renderToken) return;
 
     if (saleErr) {
       wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading sales: ${escapeHtml(saleErr.message)}</p>`;
@@ -3279,6 +3299,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   async function renderReportsModule() {
+    const token = nextRenderToken();
     if (!supabaseClient) {
       panelDescription.textContent = 'Supabase client not initialized.';
       tableContainer.innerHTML = '';
@@ -3329,10 +3350,9 @@ document.addEventListener('DOMContentLoaded', async () => {
               </select>
               <select id="rep-action-filter" style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;">
                 <option value="ALL" ${reportState.auditActionFilter === 'ALL' ? 'selected' : ''}>All Actions</option>
-                <option value="INSERT" ${reportState.auditActionFilter === 'INSERT' ? 'selected' : ''}>INSERT</option>
-                <option value="UPDATE" ${reportState.auditActionFilter === 'UPDATE' ? 'selected' : ''}>UPDATE</option>
+                <option value="ADD" ${reportState.auditActionFilter === 'ADD' ? 'selected' : ''}>ADD</option>
                 <option value="EDIT" ${reportState.auditActionFilter === 'EDIT' ? 'selected' : ''}>EDIT</option>
-                <option value="SOFT_DELETE" ${reportState.auditActionFilter === 'SOFT_DELETE' ? 'selected' : ''}>SOFT_DELETE</option>
+                <option value="DELETE" ${reportState.auditActionFilter === 'DELETE' ? 'selected' : ''}>DELETE</option>
                 <option value="RESTORE" ${reportState.auditActionFilter === 'RESTORE' ? 'selected' : ''}>RESTORE</option>
               </select>
             </div>
@@ -3355,6 +3375,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         supabaseClient.from('product').select('*').eq('is_deleted', false).order('prodcode', { ascending: true }),
         supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
       ]);
+      if (token !== renderToken) return;
       const pMap = new Map();
       for (const ph of prices || []) {
         if (!pMap.has(String(ph.prodcode))) pMap.set(String(ph.prodcode), []);
@@ -3377,6 +3398,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         q = q.eq('is_deleted', false);
       }
       const { data: emps } = await q;
+      if (token !== renderToken) return;
       reportCols = ['empno', 'lastname', 'firstname', 'gender', 'hiredate', 'sepdate', 'status'];
       reportRows = (emps || []).map((e) => ({
         empno: e.empno,
@@ -3392,6 +3414,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         wrapEl.innerHTML = '<p class="ledger-empty-copy">Access denied: Missing View Job History right.</p>';
       } else {
         const { data: jh } = await safeSelectTable(supabaseClient, 'jobhistory', (q) => q.order('effdate', { ascending: false }));
+        if (token !== renderToken) return;
         reportCols = ['empno', 'effdate', 'deptcode', 'jobcode', 'salary'];
         reportRows = (jh || [])
           .filter((r) => !r.is_deleted)
@@ -3413,6 +3436,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           supabaseClient.from('customer').select('custno, custname'),
           supabaseClient.from('product').select('prodcode, description'),
         ]);
+      if (token !== renderToken) return;
 
       const filteredSales = (salesRows || []).filter((s) => {
         const dt = String(s.salesdate || '');
@@ -3556,6 +3580,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         aQuery = aQuery.eq('action', reportState.auditActionFilter);
       }
       const { data: aData, error: aErr } = await aQuery;
+      if (token !== renderToken) return;
       if (auditWrap) {
         if (aErr) {
           auditWrap.innerHTML = `<p class="ledger-empty-copy">Error loading audit log: ${escapeHtml(aErr.message)}</p>`;
@@ -3745,6 +3770,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function renderUserManagement() {
+    const token = nextRenderToken();
     if (!permState.canManageUsers) {
       panelDescription.textContent = 'Access denied: User Management requires Admin or Superadmin role.';
       tableContainer.innerHTML = '';
@@ -3756,6 +3782,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       headers: { 'x-actor-email': activeEmail },
     });
     const data = await resp.json();
+    if (token !== renderToken) return;
     if (!resp.ok || !data.ok) {
       tableContainer.innerHTML = `<p class="ledger-empty-copy">${escapeHtml(data.error || 'Unable to load users.')}</p>`;
       return;
@@ -3948,9 +3975,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    if (moduleKey === 'overview' && currentRole === 'user') {
+    if (moduleKey === 'overview' && currentRole !== 'superadmin') {
       if (panelHeading) panelHeading.textContent = 'Workspace Summary';
-      if (panelTag) panelTag.textContent = 'USER_VIEW';
+      if (panelTag) panelTag.textContent = 'WORKSPACE_VIEW';
       if (panelDescription) panelDescription.textContent = 'Select a permitted module from the sidebar to view active records.';
       tableContainer.innerHTML = '';
       return;
@@ -3962,15 +3989,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
+    const token = nextRenderToken();
     tableContainer.innerHTML = '<p class="ledger-empty-copy">Querying Supabase PostgreSQL...</p>';
     let q = supabaseClient.from(cfg.source).select('*').limit(25);
     if (cfg.source === 'audit_log') {
       q = q.order('action_at', { ascending: false });
-      if (currentRole === 'user') {
-        q = q.neq('table_name', 'user_permission');
-      }
     }
     const { data, error } = await q;
+    if (token !== renderToken) return;
 
     if (error) {
       if (panelDescription) panelDescription.textContent = `${cfg.desc} Note: ${error.message}`;
