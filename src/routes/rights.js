@@ -60,6 +60,10 @@ function createRightsRouter({ pool, withAuditUser }) {
         return res.status(404).json({ ok: false, error: 'Target user not found' });
       }
 
+      const targetUser = userRes.rows[0];
+      const isSuperadmin =
+        String(targetUser.role_code || '').toUpperCase() === 'SUPERADMIN';
+
       const { rows } = await pool.query(
         `
         SELECT
@@ -102,7 +106,7 @@ function createRightsRouter({ pool, withAuditUser }) {
             right_id: row.right_id,
             perm_key: row.perm_key,
             right_label: row.right_label,
-            granted: Boolean(row.granted),
+            granted: isSuperadmin ? true : Boolean(row.granted),
             user_perm_id: row.user_perm_id || null,
           });
         }
@@ -114,7 +118,7 @@ function createRightsRouter({ pool, withAuditUser }) {
 
       return res.json({
         ok: true,
-        user: userRes.rows[0],
+        user: targetUser,
         modules: modules.length > 0 ? modules : Array.from(moduleMap.values()),
       });
     } catch (err) {
