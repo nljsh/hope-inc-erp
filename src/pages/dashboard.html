@@ -139,8 +139,11 @@
       }
 
       function isModuleAllowed(moduleKey) {
-        if (moduleKey === 'overview' || moduleKey === 'users' || moduleKey === 'reports') {
+        if (moduleKey === 'overview') {
           return true;
+        }
+        if (Array.isArray(window.currentUser?.allowedModules)) {
+          return window.currentUser.allowedModules.includes(moduleKey);
         }
         const link = sidebarNav?.querySelector(`.sidebar-link[data-module="${moduleKey}"]`);
         if (!link) return false;
@@ -151,7 +154,7 @@
         const activeModule = (moduleName || getActiveModuleName() || 'overview').trim().toLowerCase();
         const isOverview = activeModule === 'overview';
         const role = resolveCurrentRole();
-        const canViewAudit = role === 'superadmin' || role === 'admin';
+        const canViewAudit = role === 'superadmin';
 
         if (kpiGrid) {
           kpiGrid.dataset.activeKpi = activeModule;
