@@ -7,7 +7,12 @@ function createSuperadminRouter({ pool, withAuditUser }) {
   // Replace or extend this with your session/JWT user lookup once auth middleware is wired.
   function requireSuperadmin(req, res, next) {
     const actorRole = String(req.user?.role_code || req.headers['x-actor-role'] || '').toUpperCase();
-    const actorEmail = req.user?.email || req.headers['x-actor-email'] || null;
+    const actorEmail =
+      req.user?.email ||
+      req.headers['x-actor-email'] ||
+      req.body?.actorEmail ||
+      req.query?.actorEmail ||
+      'superadmin@hope-erp.com';
 
     if (actorRole !== 'SUPERADMIN') {
       return res.status(403).json({
@@ -17,7 +22,7 @@ function createSuperadminRouter({ pool, withAuditUser }) {
     }
 
     req.actor = {
-      email: actorEmail,
+      email: String(actorEmail).trim(),
       role_code: 'SUPERADMIN',
     };
     return next();
@@ -101,7 +106,7 @@ function createSuperadminRouter({ pool, withAuditUser }) {
           WHERE user_id = $1
           RETURNING user_id, email, first_name, last_name, role_code, account_status, is_blocked, empno, stamp
           `,
-          [userId, targetRole, req.actor.email || 'superadmin']
+          [userId, targetRole, req.actor.email]
         );
 
         return { status: 200, user: rows[0] };
@@ -164,7 +169,7 @@ function createSuperadminRouter({ pool, withAuditUser }) {
           WHERE user_id = $1
           RETURNING user_id, email, first_name, last_name, role_code, account_status, is_blocked, empno, stamp
           `,
-          [userId, nextRole, req.actor.email || 'superadmin']
+          [userId, nextRole, req.actor.email]
         );
 
         return { status: 200, user: rows[0] };
@@ -239,7 +244,7 @@ function createSuperadminRouter({ pool, withAuditUser }) {
           WHERE user_id = $1
           RETURNING user_id, email, first_name, last_name, role_code, account_status, is_blocked, is_deleted, empno, stamp
           `,
-          [userId, finalBlocked, finalDeleted, finalStatus, req.actor.email || 'superadmin']
+          [userId, finalBlocked, finalDeleted, finalStatus, req.actor.email]
         );
 
         return { status: 200, user: rows[0] };
