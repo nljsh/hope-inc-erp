@@ -103,11 +103,22 @@ function formatTimestampDisplay(raw) {
 }
 
 function todayIsoDate() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function debounce(fn, delayMs = 220) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delayMs);
+  };
 }
 
 function showToast(message, variant = 'success') {
@@ -141,7 +152,7 @@ function showToast(message, variant = 'success') {
   }, 4200);
 }
 
-function renderTable(container, rows, columns, role = 'user') {
+function renderTable(container, rows, columns, role = 'user', maxRows = 50) {
   if (!container) return;
   const visibleColumns = canViewStampForRole(role)
     ? columns
@@ -160,7 +171,7 @@ function renderTable(container, rows, columns, role = 'user') {
     .join('');
 
   const trs = rows
-    .slice(0, 50)
+    .slice(0, maxRows)
     .map((row) => {
       const tds = visibleColumns
         .map((col) => {
@@ -234,14 +245,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     canAssignRights: false,
   };
 
+  let permissionFetchError = null;
   try {
     const res = await fetch('/api/admin/session-permissions', {
       headers: { 'x-actor-email': activeEmail },
     });
     if (res.ok) {
       permState = await res.json();
+    } else {
+      permissionFetchError = `Permission check failed (${res.status}).`;
     }
-  } catch (_) {}
+  } catch (err) {
+    permissionFetchError = err?.message || 'Unable to reach session permissions service.';
+  }
+
+  if (permissionFetchError) {
+    showToast(permissionFetchError, 'error');
+  }
 
   const currentRole = normalizeRole(permState.role);
   const userRightsSet = new Set((permState.rights || []).map((r) => String(r).trim().toLowerCase()));
@@ -360,6 +380,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     return renderToken;
   }
 
+  function applyStampIfAllowed(payload, stampValue) {
+    if (canViewStampForRole(currentRole)) {
+      return { ...payload, stamp: stampValue };
+    }
+    return payload;
+  }
+
   // ---------------- CUSTOMER MODULE ----------------
   let customerState = {
     search: '',
@@ -455,23 +482,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isEdit) {
         const { error } = await supabaseClient
           .from('customer')
-          .update({
-            custname,
-            address,
-            payterm,
-            ...(canViewStampForRole(currentRole) ? { stamp: stampValue } : {}),
-          })
+          .update(applyStampIfAllowed({ custname, address, payterm }, stampValue))
           .eq('custno', existingCustomer.custno);
         opError = error;
       } else {
-        const { error } = await supabaseClient.from('customer').insert({
-          custno,
-          custname,
-          address,
-          payterm,
-          is_deleted: false,
-          stamp: stampValue,
-        });
+        const { error } = await supabaseClient.from('customer').insert(
+          applyStampIfAllowed({ custno, custname, address, payterm, is_deleted: false }, stampValue)
+        );
         opError = error;
       }
 
@@ -486,62 +503,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast(customerState.lastNotice, 'success');
       closeModal();
       await refreshAllKpis();
-      await renderCustomerModule();
+      await renderCustomerRows();
     });
   }
 
-  async function renderCustomerModule() {
+  async function renderCustomerRows() {
     const token = nextRenderToken();
-    if (!hasCustomerRight('view')) {
-      panelDescription.textContent = 'Access denied: Missing customers.view permission.';
-      tableContainer.innerHTML = '';
-      return;
-    }
+    const wrapEl = document.getElementById('cust-table-wrap');
+    const statusEl = document.getElementById('cust-action-status');
+    if (!wrapEl) return;
 
-    if (!supabaseClient) {
-      panelDescription.textContent = 'Supabase client not initialized.';
-      tableContainer.innerHTML = '';
-      return;
-    }
-
-    const canAdd = hasCustomerRight('add');
     const canEdit = hasCustomerRight('edit');
     const canDelete = hasCustomerRight('delete');
     const canRestore = hasCustomerRight('restore');
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent = MODULE_CONFIG.customers.desc;
-
-    tableContainer.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
-          <input id="cust-search-input" type="search" value="${escapeHtml(customerState.search)}" placeholder="Search custno, name, or address..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
-          <select id="cust-term-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="ALL" ${customerState.payterm === 'ALL' ? 'selected' : ''}>All Terms</option>
-            <option value="COD" ${customerState.payterm === 'COD' ? 'selected' : ''}>COD</option>
-            <option value="30D" ${customerState.payterm === '30D' ? 'selected' : ''}>30D</option>
-            <option value="45D" ${customerState.payterm === '45D' ? 'selected' : ''}>45D</option>
-          </select>
-          <select id="cust-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="active" ${customerState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
-            <option value="deleted" ${customerState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
-            <option value="all" ${customerState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
-          </select>
-        </div>
-        <div style="display:flex;gap:0.5rem;align-items:center;">
-          <span id="cust-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(customerState.lastNotice)}</span>
-          ${
-            canAdd
-              ? '<button type="button" id="cust-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Customer</button>'
-              : ''
-          }
-        </div>
-      </div>
-      <div id="cust-table-wrap"><p class="ledger-empty-copy">Loading customers...</p></div>
-    `;
-
-    const wrapEl = document.getElementById('cust-table-wrap');
-    const statusEl = document.getElementById('cust-action-status');
+    if (statusEl) {
+      statusEl.style.color = '#6EE7B7';
+      statusEl.textContent = customerState.lastNotice;
+    }
 
     let query = supabaseClient.from('customer').select('*').order('custno', { ascending: true }).limit(100);
     if (customerState.lifecycle === 'active') {
@@ -646,20 +626,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const rowByCustno = new Map((data || []).map((r) => [String(r.custno), r]));
 
-    document.getElementById('cust-search-input')?.addEventListener('input', (e) => {
-      customerState.search = e.target.value;
-      renderCustomerModule();
-    });
-    document.getElementById('cust-term-filter')?.addEventListener('change', (e) => {
-      customerState.payterm = e.target.value;
-      renderCustomerModule();
-    });
-    document.getElementById('cust-status-filter')?.addEventListener('change', (e) => {
-      customerState.lifecycle = e.target.value;
-      renderCustomerModule();
-    });
-    document.getElementById('cust-add-btn')?.addEventListener('click', () => openCustomerFormModal(null));
-
     wrapEl.querySelectorAll('.cust-edit-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rec = rowByCustno.get(btn.dataset.custno);
@@ -671,9 +637,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       btn.addEventListener('click', async () => {
         const custno = btn.dataset.custno;
         if (!window.confirm(`Soft-delete customer ${custno}?`)) return;
+        const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: delErr } = await supabaseClient
           .from('customer')
-          .update({ is_deleted: true, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+          .update(applyStampIfAllowed({ is_deleted: true }, stampValue))
           .eq('custno', custno);
 
         if (delErr) {
@@ -688,16 +655,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         customerState.lastNotice = `Soft-deleted ${custno}.`;
         showToast(customerState.lastNotice, 'success');
         await refreshAllKpis();
-        await renderCustomerModule();
+        await renderCustomerRows();
       });
     });
 
     wrapEl.querySelectorAll('.cust-restore-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const custno = btn.dataset.custno;
+        const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: resErr } = await supabaseClient
           .from('customer')
-          .update({ is_deleted: false, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+          .update(applyStampIfAllowed({ is_deleted: false }, stampValue))
           .eq('custno', custno);
 
         if (resErr) {
@@ -712,9 +680,71 @@ document.addEventListener('DOMContentLoaded', async () => {
         customerState.lastNotice = `Restored ${custno}.`;
         showToast(customerState.lastNotice, 'success');
         await refreshAllKpis();
-        await renderCustomerModule();
+        await renderCustomerRows();
       });
     });
+  }
+
+  async function renderCustomerModule() {
+    if (!hasCustomerRight('view')) {
+      panelDescription.textContent = 'Access denied: Missing customers.view permission.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    if (!supabaseClient) {
+      panelDescription.textContent = 'Supabase client not initialized.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    const canAdd = hasCustomerRight('add');
+    panelDescription.textContent = MODULE_CONFIG.customers.desc;
+
+    tableContainer.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
+          <input id="cust-search-input" type="search" value="${escapeHtml(customerState.search)}" placeholder="Search custno, name, or address..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
+          <select id="cust-term-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="ALL" ${customerState.payterm === 'ALL' ? 'selected' : ''}>All Terms</option>
+            <option value="COD" ${customerState.payterm === 'COD' ? 'selected' : ''}>COD</option>
+            <option value="30D" ${customerState.payterm === '30D' ? 'selected' : ''}>30D</option>
+            <option value="45D" ${customerState.payterm === '45D' ? 'selected' : ''}>45D</option>
+          </select>
+          <select id="cust-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="active" ${customerState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
+            <option value="deleted" ${customerState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
+            <option value="all" ${customerState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:0.5rem;align-items:center;">
+          <span id="cust-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(customerState.lastNotice)}</span>
+          ${
+            canAdd
+              ? '<button type="button" id="cust-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Customer</button>'
+              : ''
+          }
+        </div>
+      </div>
+      <div id="cust-table-wrap"><p class="ledger-empty-copy">Loading customers...</p></div>
+    `;
+
+    const debouncedSearch = debounce(() => renderCustomerRows(), 220);
+    document.getElementById('cust-search-input')?.addEventListener('input', (e) => {
+      customerState.search = e.target.value;
+      debouncedSearch();
+    });
+    document.getElementById('cust-term-filter')?.addEventListener('change', (e) => {
+      customerState.payterm = e.target.value;
+      renderCustomerRows();
+    });
+    document.getElementById('cust-status-filter')?.addEventListener('change', (e) => {
+      customerState.lifecycle = e.target.value;
+      renderCustomerRows();
+    });
+    document.getElementById('cust-add-btn')?.addEventListener('click', () => openCustomerFormModal(null));
+
+    await renderCustomerRows();
   }
 
   // ---------------- PRODUCT & PRICE HISTORY MODULE ----------------
@@ -830,56 +860,65 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
 
-      let opError = null;
       if (isEdit) {
         const { error } = await supabaseClient
           .from('product')
-          .update({
-            description,
-            unit,
-            ...(canViewStampForRole(currentRole) ? { stamp: stampValue } : {}),
-          })
+          .update(applyStampIfAllowed({ description, unit }, stampValue))
           .eq('prodcode', existingProduct.prodcode);
-        opError = error;
-      } else {
-        const { error } = await supabaseClient.from('product').insert({
-          prodcode,
-          description,
-          unit,
-          is_deleted: false,
-          stamp: stampValue,
-        });
-        opError = error;
 
-        const priceInput = modal.querySelector('#prod-input-price')?.value;
-        const effDateInput = modal.querySelector('#prod-input-effdate')?.value || todayIsoDate();
-        if (!opError && priceInput !== undefined && priceInput !== '') {
-          const parsedPrice = Number(priceInput);
-          if (!Number.isNaN(parsedPrice) && parsedPrice >= 0) {
-            const { error: priceErr } = await supabaseClient.from('pricehist').insert({
-              prodcode,
-              effdate: effDateInput,
-              unitprice: parsedPrice,
-              is_deleted: false,
-              stamp: stampValue,
-            });
-            if (priceErr) opError = priceErr;
-          }
+        if (error) {
+          msgEl.style.color = '#FCA5A5';
+          msgEl.textContent = error.message || 'Failed to update product.';
+          submitBtn.disabled = false;
+          return;
         }
+
+        productState.lastNotice = `Updated product ${prodcode}.`;
+        showToast(productState.lastNotice, 'success');
+        closeModal();
+        await refreshAllKpis();
+        await renderProductRows();
+        return;
       }
 
-      if (opError) {
+      const { error: prodErr } = await supabaseClient.from('product').insert(
+        applyStampIfAllowed({ prodcode, description, unit, is_deleted: false }, stampValue)
+      );
+
+      if (prodErr) {
         msgEl.style.color = '#FCA5A5';
-        msgEl.textContent = opError.message || 'Failed to save product.';
+        msgEl.textContent = prodErr.message || 'Failed to create product.';
         submitBtn.disabled = false;
         return;
       }
 
-      productState.lastNotice = isEdit ? `Updated product ${prodcode}.` : `Created product ${prodcode}.`;
+      const priceInput = modal.querySelector('#prod-input-price')?.value;
+      const effDateInput = modal.querySelector('#prod-input-effdate')?.value || todayIsoDate();
+      if (priceInput !== undefined && priceInput !== '') {
+        const parsedPrice = Number(priceInput);
+        if (!Number.isNaN(parsedPrice) && parsedPrice >= 0) {
+          const { error: priceErr } = await supabaseClient.from('pricehist').insert(
+            applyStampIfAllowed(
+              { prodcode, effdate: effDateInput, unitprice: parsedPrice, is_deleted: false },
+              stampValue
+            )
+          );
+          if (priceErr) {
+            productState.lastNotice = `Created product ${prodcode}, but initial price failed: ${priceErr.message}`;
+            showToast(productState.lastNotice, 'error');
+            closeModal();
+            await refreshAllKpis();
+            await renderProductRows();
+            return;
+          }
+        }
+      }
+
+      productState.lastNotice = `Created product ${prodcode}.`;
       showToast(productState.lastNotice, 'success');
       closeModal();
       await refreshAllKpis();
-      await renderProductModule();
+      await renderProductRows();
     });
   }
 
@@ -944,6 +983,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         .from('pricehist')
         .select('*')
         .eq('prodcode', productRow.prodcode)
+        .eq('is_deleted', false)
         .order('effdate', { ascending: false });
 
       if (error) {
@@ -951,7 +991,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      const rows = (data || []).filter((r) => !r.is_deleted);
+      const rows = data || [];
       const currentEntry = resolveCurrentPriceEntry(rows);
       const showStamp = canViewStampForRole(currentRole);
       const showPhActions = canEditPrice || canDeletePrice;
@@ -1060,7 +1100,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: updErr } = await matchPriceRowQuery(
-            supabaseClient.from('pricehist').update({ unitprice: nextPrice, stamp: stampValue }),
+            supabaseClient.from('pricehist').update(applyStampIfAllowed({ unitprice: nextPrice }, stampValue)),
             rec
           );
           if (updErr) {
@@ -1072,7 +1112,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           msgEl.textContent = `Updated price (${rec.effdate}) to ${formatPhp(nextPrice)}.`;
           showToast('Price history entry updated.', 'success');
           await loadHistoryRows();
-          await renderProductModule();
+          await renderProductRows();
         });
       });
 
@@ -1083,7 +1123,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!window.confirm(`Delete price history entry effective ${rec.effdate}?`)) return;
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: delErr } = await matchPriceRowQuery(
-            supabaseClient.from('pricehist').update({ is_deleted: true, stamp: stampValue }),
+            supabaseClient.from('pricehist').update(applyStampIfAllowed({ is_deleted: true }, stampValue)),
             rec
           );
           if (delErr) {
@@ -1095,7 +1135,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           msgEl.textContent = `Deleted price entry effective ${rec.effdate}.`;
           showToast('Price history entry deleted.', 'success');
           await loadHistoryRows();
-          await renderProductModule();
+          await renderProductRows();
         });
       });
     }
@@ -1119,13 +1159,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       msgEl.textContent = 'Saving price history entry...';
 
       const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
-      const { error } = await supabaseClient.from('pricehist').insert({
-        prodcode: productRow.prodcode,
-        effdate,
-        unitprice,
-        is_deleted: false,
-        stamp: stampValue,
-      });
+      const { error } = await supabaseClient.from('pricehist').insert(
+        applyStampIfAllowed(
+          { prodcode: productRow.prodcode, effdate, unitprice, is_deleted: false },
+          stampValue
+        )
+      );
 
       addBtn.disabled = false;
       if (error) {
@@ -1139,58 +1178,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast(`Price history updated for ${productRow.prodcode}.`, 'success');
       modal.querySelector('#ph-input-price').value = '';
       await loadHistoryRows();
-      await renderProductModule();
+      await renderProductRows();
     });
   }
 
-  async function renderProductModule() {
+  async function renderProductRows() {
     const token = nextRenderToken();
-    if (!hasProductRight('view')) {
-      panelDescription.textContent = 'Access denied: Missing products.view permission.';
-      tableContainer.innerHTML = '';
-      return;
-    }
+    const wrapEl = document.getElementById('prod-table-wrap');
+    const statusEl = document.getElementById('prod-action-status');
+    if (!wrapEl) return;
 
-    if (!supabaseClient) {
-      panelDescription.textContent = 'Supabase client not initialized.';
-      tableContainer.innerHTML = '';
-      return;
-    }
-
-    const canAdd = hasProductRight('add');
     const canEdit = hasProductRight('edit');
     const canDelete = hasProductRight('delete');
     const canRestore = hasProductRight('restore');
     const canViewPrice = hasPriceRight('view');
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent = MODULE_CONFIG.products.desc;
-
-    tableContainer.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
-          <input id="prod-search-input" type="search" value="${escapeHtml(productState.search)}" placeholder="Search prodcode, description, or unit..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
-          <input id="prod-unit-filter" type="text" value="${escapeHtml(productState.unit === 'ALL' ? '' : productState.unit)}" placeholder="Filter unit (e.g. PC, BOX)..." style="width:165px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
-          <select id="prod-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="active" ${productState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
-            <option value="deleted" ${productState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
-            <option value="all" ${productState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
-          </select>
-        </div>
-        <div style="display:flex;gap:0.5rem;align-items:center;">
-          <span id="prod-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(productState.lastNotice)}</span>
-          ${
-            canAdd
-              ? '<button type="button" id="prod-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Product</button>'
-              : ''
-          }
-        </div>
-      </div>
-      <div id="prod-table-wrap"><p class="ledger-empty-copy">Loading products...</p></div>
-    `;
-
-    const wrapEl = document.getElementById('prod-table-wrap');
-    const statusEl = document.getElementById('prod-action-status');
+    if (statusEl) {
+      statusEl.style.color = '#6EE7B7';
+      statusEl.textContent = productState.lastNotice;
+    }
 
     let prodQuery = supabaseClient.from('product').select('*').order('prodcode', { ascending: true }).limit(150);
     if (productState.lifecycle === 'active') {
@@ -1199,10 +1206,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       prodQuery = prodQuery.eq('is_deleted', true);
     }
 
-    const [{ data: prodData, error: prodErr }, { data: priceData }] = await Promise.all([
+    const [{ data: prodData, error: prodErr }, { data: priceData, error: priceErr }] = await Promise.all([
       prodQuery,
       canViewPrice
-        ? supabaseClient.from('pricehist').select('*').order('effdate', { ascending: false }).limit(1000)
+        ? supabaseClient
+            .from('pricehist')
+            .select('*')
+            .eq('is_deleted', false)
+            .order('effdate', { ascending: false })
+            .limit(1000)
         : Promise.resolve({ data: [], error: null }),
     ]);
 
@@ -1211,6 +1223,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (prodErr) {
       wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading products: ${escapeHtml(prodErr.message)}</p>`;
       return;
+    }
+
+    if (priceErr) {
+      showToast(`Price history query warning: ${priceErr.message}`, 'error');
     }
 
     const historyByProdcode = new Map();
@@ -1329,20 +1345,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const rowByProdcode = new Map((prodData || []).map((r) => [String(r.prodcode), r]));
 
-    document.getElementById('prod-search-input')?.addEventListener('input', (e) => {
-      productState.search = e.target.value;
-      renderProductModule();
-    });
-    document.getElementById('prod-unit-filter')?.addEventListener('input', (e) => {
-      productState.unit = e.target.value || 'ALL';
-      renderProductModule();
-    });
-    document.getElementById('prod-status-filter')?.addEventListener('change', (e) => {
-      productState.lifecycle = e.target.value;
-      renderProductModule();
-    });
-    document.getElementById('prod-add-btn')?.addEventListener('click', () => openProductFormModal(null));
-
     wrapEl.querySelectorAll('.prod-history-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rec = rowByProdcode.get(btn.dataset.prodcode);
@@ -1361,9 +1363,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       btn.addEventListener('click', async () => {
         const prodcode = btn.dataset.prodcode;
         if (!window.confirm(`Soft-delete product ${prodcode}?`)) return;
+        const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: delErr } = await supabaseClient
           .from('product')
-          .update({ is_deleted: true, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+          .update(applyStampIfAllowed({ is_deleted: true }, stampValue))
           .eq('prodcode', prodcode);
 
         if (delErr) {
@@ -1378,16 +1381,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         productState.lastNotice = `Soft-deleted ${prodcode}.`;
         showToast(productState.lastNotice, 'success');
         await refreshAllKpis();
-        await renderProductModule();
+        await renderProductRows();
       });
     });
 
     wrapEl.querySelectorAll('.prod-restore-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const prodcode = btn.dataset.prodcode;
+        const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: resErr } = await supabaseClient
           .from('product')
-          .update({ is_deleted: false, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+          .update(applyStampIfAllowed({ is_deleted: false }, stampValue))
           .eq('prodcode', prodcode);
 
         if (resErr) {
@@ -1402,9 +1406,66 @@ document.addEventListener('DOMContentLoaded', async () => {
         productState.lastNotice = `Restored ${prodcode}.`;
         showToast(productState.lastNotice, 'success');
         await refreshAllKpis();
-        await renderProductModule();
+        await renderProductRows();
       });
     });
+  }
+
+  async function renderProductModule() {
+    if (!hasProductRight('view')) {
+      panelDescription.textContent = 'Access denied: Missing products.view permission.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    if (!supabaseClient) {
+      panelDescription.textContent = 'Supabase client not initialized.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    const canAdd = hasProductRight('add');
+    panelDescription.textContent = MODULE_CONFIG.products.desc;
+
+    tableContainer.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
+          <input id="prod-search-input" type="search" value="${escapeHtml(productState.search)}" placeholder="Search prodcode, description, or unit..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
+          <input id="prod-unit-filter" type="text" value="${escapeHtml(productState.unit === 'ALL' ? '' : productState.unit)}" placeholder="Filter unit (e.g. PC, BOX)..." style="width:165px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
+          <select id="prod-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="active" ${productState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
+            <option value="deleted" ${productState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
+            <option value="all" ${productState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:0.5rem;align-items:center;">
+          <span id="prod-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(productState.lastNotice)}</span>
+          ${
+            canAdd
+              ? '<button type="button" id="prod-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Product</button>'
+              : ''
+          }
+        </div>
+      </div>
+      <div id="prod-table-wrap"><p class="ledger-empty-copy">Loading products...</p></div>
+    `;
+
+    const debouncedFilter = debounce(() => renderProductRows(), 220);
+    document.getElementById('prod-search-input')?.addEventListener('input', (e) => {
+      productState.search = e.target.value;
+      debouncedFilter();
+    });
+    document.getElementById('prod-unit-filter')?.addEventListener('input', (e) => {
+      productState.unit = e.target.value || 'ALL';
+      debouncedFilter();
+    });
+    document.getElementById('prod-status-filter')?.addEventListener('change', (e) => {
+      productState.lifecycle = e.target.value;
+      renderProductRows();
+    });
+    document.getElementById('prod-add-btn')?.addEventListener('click', () => openProductFormModal(null));
+
+    await renderProductRows();
   }
 
   // ---------------- HR MODULE: EMPLOYEES, DEPARTMENTS, JOBS & JOB HISTORY ----------------
@@ -1474,7 +1535,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function loadJobHistory() {
       const { data, error } = await safeSelectTable(supabaseClient, 'jobhistory', (q) =>
-        q.eq('empno', empRow.empno).order('effdate', { ascending: false })
+        q.eq('empno', empRow.empno).eq('is_deleted', false).order('effdate', { ascending: false })
       );
 
       if (error) {
@@ -1482,7 +1543,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      const activeRows = (data || []).filter((r) => !r.is_deleted);
+      const activeRows = data || [];
 
       const addFormHtml = canEditJh
         ? `
@@ -1590,15 +1651,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
-        const { error: insErr } = await supabaseClient.from('jobhistory').insert({
-          empno: empRow.empno,
-          effdate,
-          deptcode: deptVal,
-          jobcode: jobVal,
-          salary,
-          is_deleted: false,
-          stamp: stampValue,
-        });
+        const { error: insErr } = await supabaseClient.from('jobhistory').insert(
+          applyStampIfAllowed(
+            { empno: empRow.empno, effdate, deptcode: deptVal, jobcode: jobVal, salary, is_deleted: false },
+            stampValue
+          )
+        );
 
         if (insErr) {
           msgEl.style.color = '#FCA5A5';
@@ -1610,6 +1668,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         msgEl.textContent = `Added job history effective ${effdate}.`;
         showToast('Job history entry added.', 'success');
         await loadJobHistory();
+        await renderEmployeeRows();
       });
 
       bodyEl.querySelectorAll('.jh-edit-btn').forEach((btn) => {
@@ -1626,7 +1685,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: updErr } = await matchJhQuery(
-            supabaseClient.from('jobhistory').update({ salary: nextSal, stamp: stampValue }),
+            supabaseClient.from('jobhistory').update(applyStampIfAllowed({ salary: nextSal }, stampValue)),
             rec
           );
           if (updErr) {
@@ -1638,6 +1697,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           msgEl.textContent = `Updated job history (${rec.effdate}).`;
           showToast('Job history entry updated.', 'success');
           await loadJobHistory();
+          await renderEmployeeRows();
         });
       });
 
@@ -1648,7 +1708,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!window.confirm(`Delete job history entry effective ${rec.effdate}?`)) return;
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: delErr } = await matchJhQuery(
-            supabaseClient.from('jobhistory').update({ is_deleted: true, stamp: stampValue }),
+            supabaseClient.from('jobhistory').update(applyStampIfAllowed({ is_deleted: true }, stampValue)),
             rec
           );
           if (delErr) {
@@ -1660,6 +1720,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           msgEl.textContent = `Deleted job history entry (${rec.effdate}).`;
           showToast('Job history entry deleted.', 'success');
           await loadJobHistory();
+          await renderEmployeeRows();
         });
       });
     }
@@ -1721,8 +1782,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
       const res = isEdit
-        ? await supabaseClient.from('department').update({ deptname, stamp: stampValue }).eq('deptcode', codeVal)
-        : await supabaseClient.from('department').insert({ deptcode, deptname, is_deleted: false, stamp: stampValue });
+        ? await supabaseClient
+            .from('department')
+            .update(applyStampIfAllowed({ deptname }, stampValue))
+            .eq('deptcode', codeVal)
+        : await supabaseClient
+            .from('department')
+            .insert(applyStampIfAllowed({ deptcode, deptname, is_deleted: false }, stampValue));
 
       if (res.error) {
         msgEl.textContent = res.error.message || 'Failed to save department.';
@@ -1789,8 +1855,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
       const res = isEdit
-        ? await supabaseClient.from('job').update({ jobtitle, stamp: stampValue }).eq('jobcode', codeVal)
-        : await supabaseClient.from('job').insert({ jobcode, jobtitle, is_deleted: false, stamp: stampValue });
+        ? await supabaseClient
+            .from('job')
+            .update(applyStampIfAllowed({ jobtitle }, stampValue))
+            .eq('jobcode', codeVal)
+        : await supabaseClient
+            .from('job')
+            .insert(applyStampIfAllowed({ jobcode, jobtitle, is_deleted: false }, stampValue));
 
       if (res.error) {
         msgEl.textContent = res.error.message || 'Failed to save job.';
@@ -1910,29 +1981,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isEdit) {
         const { error } = await supabaseClient
           .from('employee')
-          .update({
-            lastname,
-            firstname,
-            gender,
-            birthdate,
-            hiredate,
-            sepdate,
-            ...(canViewStampForRole(currentRole) ? { stamp: stampValue } : {}),
-          })
+          .update(
+            applyStampIfAllowed(
+              { lastname, firstname, gender, birthdate, hiredate, sepdate },
+              stampValue
+            )
+          )
           .eq('empno', existingEmp.empno);
         opError = error;
       } else {
-        const { error } = await supabaseClient.from('employee').insert({
-          empno,
-          lastname,
-          firstname,
-          gender,
-          birthdate,
-          hiredate,
-          sepdate,
-          is_deleted: false,
-          stamp: stampValue,
-        });
+        const { error } = await supabaseClient.from('employee').insert(
+          applyStampIfAllowed(
+            { empno, lastname, firstname, gender, birthdate, hiredate, sepdate, is_deleted: false },
+            stampValue
+          )
+        );
         opError = error;
       }
 
@@ -1947,239 +2010,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast(employeeState.lastNotice, 'success');
       closeModal();
       await refreshAllKpis();
-      await renderEmployeeModule();
+      await renderEmployeeRows();
     });
   }
 
-  async function renderEmployeeModule() {
+  async function renderEmployeeRows() {
     const token = nextRenderToken();
-    if (!hasEmployeeRight('view')) {
-      panelDescription.textContent = 'Access denied: Missing employees.view permission.';
-      tableContainer.innerHTML = '';
-      return;
-    }
+    const wrapEl = document.getElementById('emp-table-wrap');
+    const statusEl = document.getElementById('emp-action-status');
+    if (!wrapEl) return;
 
-    if (!supabaseClient) {
-      panelDescription.textContent = 'Supabase client not initialized.';
-      tableContainer.innerHTML = '';
-      return;
-    }
-
-    const canAdd = hasEmployeeRight('add');
     const canEdit = hasEmployeeRight('edit');
     const canDelete = hasEmployeeRight('delete');
     const canRestore = hasEmployeeRight('restore');
     const canViewJh = hasJobHistoryRight();
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent = MODULE_CONFIG.employees.desc;
-
-    const tabBtnStyle = (active) =>
-      `padding:0.35rem 0.75rem;border-radius:6px;border:1px solid ${active ? '#3B82F6' : '#2A2D37'};background:${active ? '#172554' : '#0F1117'};color:${active ? '#BFDBFE' : '#9CA3AF'};font-size:0.78rem;font-weight:500;cursor:pointer;`;
-
-    tableContainer.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;gap:0.45rem;margin-bottom:0.8rem;">
-        <button type="button" id="hr-tab-emp" style="${tabBtnStyle(employeeState.tab === 'employees')}">Employees</button>
-        <button type="button" id="hr-tab-dept" style="${tabBtnStyle(employeeState.tab === 'departments')}">Departments</button>
-        <button type="button" id="hr-tab-job" style="${tabBtnStyle(employeeState.tab === 'jobs')}">Jobs</button>
-      </div>
-      <div id="hr-sub-wrap"><p class="ledger-empty-copy">Loading HR records...</p></div>
-    `;
-
-    document.getElementById('hr-tab-emp')?.addEventListener('click', () => {
-      employeeState.tab = 'employees';
-      renderEmployeeModule();
-    });
-    document.getElementById('hr-tab-dept')?.addEventListener('click', () => {
-      employeeState.tab = 'departments';
-      renderEmployeeModule();
-    });
-    document.getElementById('hr-tab-job')?.addEventListener('click', () => {
-      employeeState.tab = 'jobs';
-      renderEmployeeModule();
-    });
-
-    const subWrap = document.getElementById('hr-sub-wrap');
-
-    if (employeeState.tab === 'departments') {
-      const { data: deptRows, error: deptErr } = await safeSelectTable(supabaseClient, 'department', (q) =>
-        q.order('deptcode', { ascending: true }).limit(100)
-      );
-      if (token !== renderToken) return;
-      if (deptErr) {
-        subWrap.innerHTML = `<p class="ledger-empty-copy">Departments table unavailable: ${escapeHtml(deptErr.message)}</p>`;
-        return;
-      }
-      const activeDepts = (deptRows || []).filter((d) => !d.is_deleted);
-      const trs = activeDepts
-        .map((d) => {
-          const code = d.deptcode ?? d.deptno ?? '';
-          const name = d.deptname ?? d.department_name ?? '';
-          return `
-            <tr>
-              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(code)}</td>
-              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(name)}</td>
-              ${
-                canEdit || canDelete
-                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">
-                      ${canEdit ? `<button type="button" class="dept-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
-                      ${canDelete ? `<button type="button" class="dept-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
-                    </div></td>`
-                  : ''
-              }
-            </tr>
-          `;
-        })
-        .join('');
-
-      subWrap.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
-          <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
-          ${canAdd ? '<button type="button" id="dept-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Department</button>' : ''}
-        </div>
-        <div style="overflow-x:auto;">
-          <table style="width:100%;border-collapse:collapse;">
-            <thead>
-              <tr>
-                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPT CODE</th>
-                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPARTMENT NAME</th>
-                ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
-              </tr>
-            </thead>
-            <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No departments found.</td></tr>'}</tbody>
-          </table>
-        </div>
-      `;
-
-      const deptMap = new Map(activeDepts.map((d) => [String(d.deptcode ?? d.deptno ?? ''), d]));
-      document.getElementById('dept-add-btn')?.addEventListener('click', () => openDepartmentFormModal(null));
-      subWrap.querySelectorAll('.dept-edit-btn').forEach((btn) =>
-        btn.addEventListener('click', () => {
-          const rec = deptMap.get(btn.dataset.code);
-          if (rec) openDepartmentFormModal(rec);
-        })
-      );
-      subWrap.querySelectorAll('.dept-del-btn').forEach((btn) =>
-        btn.addEventListener('click', async () => {
-          const code = btn.dataset.code;
-          if (!window.confirm(`Delete department ${code}?`)) return;
-          const { error: dErr } = await supabaseClient
-            .from('department')
-            .update({ is_deleted: true, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
-            .eq('deptcode', code);
-          if (dErr) return showToast(dErr.message || 'Delete failed.', 'error');
-          employeeState.lastNotice = `Deleted department ${code}.`;
-          showToast(employeeState.lastNotice, 'success');
-          await renderEmployeeModule();
-        })
-      );
-      return;
+    if (statusEl) {
+      statusEl.style.color = '#6EE7B7';
+      statusEl.textContent = employeeState.lastNotice;
     }
-
-    if (employeeState.tab === 'jobs') {
-      const { data: jobRows, error: jobErr } = await safeSelectTable(supabaseClient, 'job', (q) =>
-        q.order('jobcode', { ascending: true }).limit(100)
-      );
-      if (token !== renderToken) return;
-      if (jobErr) {
-        subWrap.innerHTML = `<p class="ledger-empty-copy">Jobs table unavailable: ${escapeHtml(jobErr.message)}</p>`;
-        return;
-      }
-      const activeJobs = (jobRows || []).filter((j) => !j.is_deleted);
-      const trs = activeJobs
-        .map((j) => {
-          const code = j.jobcode ?? j.jobno ?? '';
-          const title = j.jobtitle ?? j.job_title ?? '';
-          return `
-            <tr>
-              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(code)}</td>
-              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(title)}</td>
-              ${
-                canEdit || canDelete
-                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">
-                      ${canEdit ? `<button type="button" class="job-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
-                      ${canDelete ? `<button type="button" class="job-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
-                    </div></td>`
-                  : ''
-              }
-            </tr>
-          `;
-        })
-        .join('');
-
-      subWrap.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
-          <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
-          ${canAdd ? '<button type="button" id="job-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Job</button>' : ''}
-        </div>
-        <div style="overflow-x:auto;">
-          <table style="width:100%;border-collapse:collapse;">
-            <thead>
-              <tr>
-                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB CODE</th>
-                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB TITLE</th>
-                ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
-              </tr>
-            </thead>
-            <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No jobs found.</td></tr>'}</tbody>
-          </table>
-        </div>
-      `;
-
-      const jobMap = new Map(activeJobs.map((j) => [String(j.jobcode ?? j.jobno ?? ''), j]));
-      document.getElementById('job-add-btn')?.addEventListener('click', () => openJobFormModal(null));
-      subWrap.querySelectorAll('.job-edit-btn').forEach((btn) =>
-        btn.addEventListener('click', () => {
-          const rec = jobMap.get(btn.dataset.code);
-          if (rec) openJobFormModal(rec);
-        })
-      );
-      subWrap.querySelectorAll('.job-del-btn').forEach((btn) =>
-        btn.addEventListener('click', async () => {
-          const code = btn.dataset.code;
-          if (!window.confirm(`Delete job ${code}?`)) return;
-          const { error: jErr } = await supabaseClient
-            .from('job')
-            .update({ is_deleted: true, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
-            .eq('jobcode', code);
-          if (jErr) return showToast(jErr.message || 'Delete failed.', 'error');
-          employeeState.lastNotice = `Deleted job ${code}.`;
-          showToast(employeeState.lastNotice, 'success');
-          await renderEmployeeModule();
-        })
-      );
-      return;
-    }
-
-    subWrap.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
-          <input id="emp-search-input" type="search" value="${escapeHtml(employeeState.search)}" placeholder="Search empno, last name, or first name..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
-          <select id="emp-gender-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="ALL" ${employeeState.gender === 'ALL' ? 'selected' : ''}>All Genders</option>
-            <option value="M" ${employeeState.gender === 'M' ? 'selected' : ''}>M</option>
-            <option value="F" ${employeeState.gender === 'F' ? 'selected' : ''}>F</option>
-          </select>
-          <select id="emp-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="active" ${employeeState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
-            <option value="deleted" ${employeeState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
-            <option value="all" ${employeeState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
-          </select>
-        </div>
-        <div style="display:flex;gap:0.5rem;align-items:center;">
-          <span id="emp-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
-          ${
-            canAdd
-              ? '<button type="button" id="emp-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Employee</button>'
-              : ''
-          }
-        </div>
-      </div>
-      <div id="emp-table-wrap"><p class="ledger-empty-copy">Loading employees...</p></div>
-    `;
-
-    const wrapEl = document.getElementById('emp-table-wrap');
-    const statusEl = document.getElementById('emp-action-status');
 
     let query = supabaseClient.from('employee').select('*').order('empno', { ascending: true }).limit(150);
     if (employeeState.lifecycle === 'active') {
@@ -2193,9 +2043,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const [{ data, error }, { data: deptRows }, { data: jobRows }, { data: jhRows }] = await Promise.all([
       query,
-      safeSelectTable(supabaseClient, 'department'),
-      safeSelectTable(supabaseClient, 'job'),
-      canViewJh ? safeSelectTable(supabaseClient, 'jobhistory', (q) => q.order('effdate', { ascending: false })) : Promise.resolve({ data: [] }),
+      safeSelectTable(supabaseClient, 'department', (q) => q.eq('is_deleted', false)),
+      safeSelectTable(supabaseClient, 'job', (q) => q.eq('is_deleted', false)),
+      canViewJh
+        ? safeSelectTable(supabaseClient, 'jobhistory', (q) =>
+            q.eq('is_deleted', false).order('effdate', { ascending: false })
+          )
+        : Promise.resolve({ data: [] }),
     ]);
 
     if (token !== renderToken) return;
@@ -2207,7 +2061,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const latestJhByEmp = new Map();
     for (const jh of jhRows || []) {
-      if (jh.is_deleted) continue;
       const key = String(jh.empno || '');
       if (!latestJhByEmp.has(key)) latestJhByEmp.set(key, jh);
     }
@@ -2319,20 +2172,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const rowByEmpno = new Map((data || []).map((r) => [String(r.empno), r]));
 
-    document.getElementById('emp-search-input')?.addEventListener('input', (e) => {
-      employeeState.search = e.target.value;
-      renderEmployeeModule();
-    });
-    document.getElementById('emp-gender-filter')?.addEventListener('change', (e) => {
-      employeeState.gender = e.target.value;
-      renderEmployeeModule();
-    });
-    document.getElementById('emp-status-filter')?.addEventListener('change', (e) => {
-      employeeState.lifecycle = e.target.value;
-      renderEmployeeModule();
-    });
-    document.getElementById('emp-add-btn')?.addEventListener('click', () => openEmployeeFormModal(null));
-
     wrapEl.querySelectorAll('.emp-jh-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rec = rowByEmpno.get(btn.dataset.empno);
@@ -2351,9 +2190,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       btn.addEventListener('click', async () => {
         const empno = btn.dataset.empno;
         if (!window.confirm(`Soft-delete employee ${empno}?`)) return;
+        const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: delErr } = await supabaseClient
           .from('employee')
-          .update({ is_deleted: true, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+          .update(applyStampIfAllowed({ is_deleted: true }, stampValue))
           .eq('empno', empno);
 
         if (delErr) {
@@ -2368,16 +2208,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         employeeState.lastNotice = `Soft-deleted ${empno}.`;
         showToast(employeeState.lastNotice, 'success');
         await refreshAllKpis();
-        await renderEmployeeModule();
+        await renderEmployeeRows();
       });
     });
 
     wrapEl.querySelectorAll('.emp-restore-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const empno = btn.dataset.empno;
+        const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: resErr } = await supabaseClient
           .from('employee')
-          .update({ is_deleted: false, stamp: `${activeEmail} @ ${new Date().toISOString()}` })
+          .update(applyStampIfAllowed({ is_deleted: false }, stampValue))
           .eq('empno', empno);
 
         if (resErr) {
@@ -2392,9 +2233,253 @@ document.addEventListener('DOMContentLoaded', async () => {
         employeeState.lastNotice = `Restored ${empno}.`;
         showToast(employeeState.lastNotice, 'success');
         await refreshAllKpis();
-        await renderEmployeeModule();
+        await renderEmployeeRows();
       });
     });
+  }
+
+  async function renderEmployeeModule() {
+    const token = nextRenderToken();
+    if (!hasEmployeeRight('view')) {
+      panelDescription.textContent = 'Access denied: Missing employees.view permission.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    if (!supabaseClient) {
+      panelDescription.textContent = 'Supabase client not initialized.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    const canAdd = hasEmployeeRight('add');
+    const canEdit = hasEmployeeRight('edit');
+    const canDelete = hasEmployeeRight('delete');
+
+    panelDescription.textContent = MODULE_CONFIG.employees.desc;
+
+    const tabBtnStyle = (active) =>
+      `padding:0.35rem 0.75rem;border-radius:6px;border:1px solid ${active ? '#3B82F6' : '#2A2D37'};background:${active ? '#172554' : '#0F1117'};color:${active ? '#BFDBFE' : '#9CA3AF'};font-size:0.78rem;font-weight:500;cursor:pointer;`;
+
+    tableContainer.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.45rem;margin-bottom:0.8rem;">
+        <button type="button" id="hr-tab-emp" style="${tabBtnStyle(employeeState.tab === 'employees')}">Employees</button>
+        <button type="button" id="hr-tab-dept" style="${tabBtnStyle(employeeState.tab === 'departments')}">Departments</button>
+        <button type="button" id="hr-tab-job" style="${tabBtnStyle(employeeState.tab === 'jobs')}">Jobs</button>
+      </div>
+      <div id="hr-sub-wrap"><p class="ledger-empty-copy">Loading HR records...</p></div>
+    `;
+
+    document.getElementById('hr-tab-emp')?.addEventListener('click', () => {
+      employeeState.tab = 'employees';
+      renderEmployeeModule();
+    });
+    document.getElementById('hr-tab-dept')?.addEventListener('click', () => {
+      employeeState.tab = 'departments';
+      renderEmployeeModule();
+    });
+    document.getElementById('hr-tab-job')?.addEventListener('click', () => {
+      employeeState.tab = 'jobs';
+      renderEmployeeModule();
+    });
+
+    const subWrap = document.getElementById('hr-sub-wrap');
+
+    if (employeeState.tab === 'departments') {
+      const { data: deptRows, error: deptErr } = await safeSelectTable(supabaseClient, 'department', (q) =>
+        q.eq('is_deleted', false).order('deptcode', { ascending: true }).limit(100)
+      );
+      if (token !== renderToken) return;
+      if (deptErr) {
+        subWrap.innerHTML = `<p class="ledger-empty-copy">Departments table unavailable: ${escapeHtml(deptErr.message)}</p>`;
+        return;
+      }
+      const activeDepts = deptRows || [];
+      const trs = activeDepts
+        .map((d) => {
+          const code = d.deptcode ?? d.deptno ?? '';
+          const name = d.deptname ?? d.department_name ?? '';
+          return `
+            <tr>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(code)}</td>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(name)}</td>
+              ${
+                canEdit || canDelete
+                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">
+                      ${canEdit ? `<button type="button" class="dept-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
+                      ${canDelete ? `<button type="button" class="dept-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
+                    </div></td>`
+                  : ''
+              }
+            </tr>
+          `;
+        })
+        .join('');
+
+      subWrap.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+          <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
+          ${canAdd ? '<button type="button" id="dept-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Department</button>' : ''}
+        </div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPT CODE</th>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">DEPARTMENT NAME</th>
+                ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No departments found.</td></tr>'}</tbody>
+          </table>
+        </div>
+      `;
+
+      const deptMap = new Map(activeDepts.map((d) => [String(d.deptcode ?? d.deptno ?? ''), d]));
+      document.getElementById('dept-add-btn')?.addEventListener('click', () => openDepartmentFormModal(null));
+      subWrap.querySelectorAll('.dept-edit-btn').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          const rec = deptMap.get(btn.dataset.code);
+          if (rec) openDepartmentFormModal(rec);
+        })
+      );
+      subWrap.querySelectorAll('.dept-del-btn').forEach((btn) =>
+        btn.addEventListener('click', async () => {
+          const code = btn.dataset.code;
+          if (!window.confirm(`Delete department ${code}?`)) return;
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: dErr } = await supabaseClient
+            .from('department')
+            .update(applyStampIfAllowed({ is_deleted: true }, stampValue))
+            .eq('deptcode', code);
+          if (dErr) return showToast(dErr.message || 'Delete failed.', 'error');
+          employeeState.lastNotice = `Deleted department ${code}.`;
+          showToast(employeeState.lastNotice, 'success');
+          await renderEmployeeModule();
+        })
+      );
+      return;
+    }
+
+    if (employeeState.tab === 'jobs') {
+      const { data: jobRows, error: jobErr } = await safeSelectTable(supabaseClient, 'job', (q) =>
+        q.eq('is_deleted', false).order('jobcode', { ascending: true }).limit(100)
+      );
+      if (token !== renderToken) return;
+      if (jobErr) {
+        subWrap.innerHTML = `<p class="ledger-empty-copy">Jobs table unavailable: ${escapeHtml(jobErr.message)}</p>`;
+        return;
+      }
+      const activeJobs = jobRows || [];
+      const trs = activeJobs
+        .map((j) => {
+          const code = j.jobcode ?? j.jobno ?? '';
+          const title = j.jobtitle ?? j.job_title ?? '';
+          return `
+            <tr>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(code)}</td>
+              <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(title)}</td>
+              ${
+                canEdit || canDelete
+                  ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:0.35rem;flex-wrap:nowrap;">
+                      ${canEdit ? `<button type="button" class="job-edit-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #374151;background:#1F2937;color:#F9FAFB;cursor:pointer;">Edit</button>` : ''}
+                      ${canDelete ? `<button type="button" class="job-del-btn" data-code="${escapeHtml(code)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>` : ''}
+                    </div></td>`
+                  : ''
+              }
+            </tr>
+          `;
+        })
+        .join('');
+
+      subWrap.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+          <span style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
+          ${canAdd ? '<button type="button" id="job-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Job</button>' : ''}
+        </div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB CODE</th>
+                <th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">JOB TITLE</th>
+                ${canEdit || canDelete ? '<th style="text-align:left;padding:0.55rem 0.75rem;border-bottom:1px solid #23252C;color:#9CA3AF;font-size:0.75rem;text-transform:uppercase;">ACTIONS</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>${trs || '<tr><td colspan="3" style="padding:0.75rem;color:#9CA3AF;">No jobs found.</td></tr>'}</tbody>
+          </table>
+        </div>
+      `;
+
+      const jobMap = new Map(activeJobs.map((j) => [String(j.jobcode ?? j.jobno ?? ''), j]));
+      document.getElementById('job-add-btn')?.addEventListener('click', () => openJobFormModal(null));
+      subWrap.querySelectorAll('.job-edit-btn').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          const rec = jobMap.get(btn.dataset.code);
+          if (rec) openJobFormModal(rec);
+        })
+      );
+      subWrap.querySelectorAll('.job-del-btn').forEach((btn) =>
+        btn.addEventListener('click', async () => {
+          const code = btn.dataset.code;
+          if (!window.confirm(`Delete job ${code}?`)) return;
+          const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
+          const { error: jErr } = await supabaseClient
+            .from('job')
+            .update(applyStampIfAllowed({ is_deleted: true }, stampValue))
+            .eq('jobcode', code);
+          if (jErr) return showToast(jErr.message || 'Delete failed.', 'error');
+          employeeState.lastNotice = `Deleted job ${code}.`;
+          showToast(employeeState.lastNotice, 'success');
+          await renderEmployeeModule();
+        })
+      );
+      return;
+    }
+
+    subWrap.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
+          <input id="emp-search-input" type="search" value="${escapeHtml(employeeState.search)}" placeholder="Search empno, last name, or first name..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
+          <select id="emp-gender-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="ALL" ${employeeState.gender === 'ALL' ? 'selected' : ''}>All Genders</option>
+            <option value="M" ${employeeState.gender === 'M' ? 'selected' : ''}>M</option>
+            <option value="F" ${employeeState.gender === 'F' ? 'selected' : ''}>F</option>
+          </select>
+          <select id="emp-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="active" ${employeeState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
+            <option value="deleted" ${employeeState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
+            <option value="all" ${employeeState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:0.5rem;align-items:center;">
+          <span id="emp-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(employeeState.lastNotice)}</span>
+          ${
+            canAdd
+              ? '<button type="button" id="emp-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Employee</button>'
+              : ''
+          }
+        </div>
+      </div>
+      <div id="emp-table-wrap"><p class="ledger-empty-copy">Loading employees...</p></div>
+    `;
+
+    const debouncedSearch = debounce(() => renderEmployeeRows(), 220);
+    document.getElementById('emp-search-input')?.addEventListener('input', (e) => {
+      employeeState.search = e.target.value;
+      debouncedSearch();
+    });
+    document.getElementById('emp-gender-filter')?.addEventListener('change', (e) => {
+      employeeState.gender = e.target.value;
+      renderEmployeeRows();
+    });
+    document.getElementById('emp-status-filter')?.addEventListener('change', (e) => {
+      employeeState.lifecycle = e.target.value;
+      renderEmployeeRows();
+    });
+    document.getElementById('emp-add-btn')?.addEventListener('click', () => openEmployeeFormModal(null));
+
+    await renderEmployeeRows();
   }
 
   // ---------------- SALES, LINE ITEMS, PAYMENTS & BALANCES MODULE ----------------
@@ -2610,14 +2695,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
 
-      const { error: saleErr } = await supabaseClient.from('sales').insert({
-        transno,
-        salesdate,
-        custno,
-        empno,
-        is_deleted: false,
-        stamp: stampValue,
-      });
+      const { error: saleErr } = await supabaseClient.from('sales').insert(
+        applyStampIfAllowed({ transno, salesdate, custno, empno, is_deleted: false }, stampValue)
+      );
 
       if (saleErr) {
         msgEl.style.color = '#FCA5A5';
@@ -2626,18 +2706,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      const detailPayloads = lineItems.map((item) => ({
-        transno,
-        prodcode: item.prodcode,
-        quantity: item.quantity,
-        is_deleted: false,
-        stamp: stampValue,
-      }));
+      const detailPayloads = lineItems.map((item) =>
+        applyStampIfAllowed(
+          { transno, prodcode: item.prodcode, quantity: item.quantity, is_deleted: false },
+          stampValue
+        )
+      );
 
       const { error: detErr } = await supabaseClient.from('salesdetail').insert(detailPayloads);
       if (detErr) {
+        // Attempt best-effort header cleanup when detail insert fails without a server RPC
+        await supabaseClient.from('sales').delete().eq('transno', transno);
         msgEl.style.color = '#FCA5A5';
-        msgEl.textContent = detErr.message || 'Sale header saved, but failed to save line items.';
+        msgEl.textContent = detErr.message || 'Failed to save line items; rolled back sale header.';
         submitBtn.disabled = false;
         return;
       }
@@ -2646,7 +2727,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast(salesState.lastNotice, 'success');
       closeModal();
       await refreshAllKpis();
-      await renderSalesModule();
+      await renderSalesRows();
     });
   }
 
@@ -2798,7 +2879,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: updErr } = await matchSdQuery(
-            supabaseClient.from('salesdetail').update({ quantity: nextQty, stamp: stampValue }),
+            supabaseClient.from('salesdetail').update(applyStampIfAllowed({ quantity: nextQty }, stampValue)),
             rec
           );
           if (updErr) {
@@ -2810,7 +2891,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           msgEl.textContent = `Updated ${rec.prodcode} quantity to ${nextQty}.`;
           showToast('Line item updated.', 'success');
           await loadItems();
-          await renderSalesModule();
+          await renderSalesRows();
         });
       });
 
@@ -2821,7 +2902,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!window.confirm(`Remove line item ${rec.prodcode}?`)) return;
           const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
           const { error: delErr } = await matchSdQuery(
-            supabaseClient.from('salesdetail').update({ is_deleted: true, stamp: stampValue }),
+            supabaseClient.from('salesdetail').update(applyStampIfAllowed({ is_deleted: true }, stampValue)),
             rec
           );
           if (delErr) {
@@ -2833,7 +2914,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           msgEl.textContent = `Removed line item ${rec.prodcode}.`;
           showToast('Line item removed.', 'success');
           await loadItems();
-          await renderSalesModule();
+          await renderSalesRows();
         });
       });
     }
@@ -2850,13 +2931,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
-      const { error: insErr } = await supabaseClient.from('salesdetail').insert({
-        transno: saleRow.transno,
-        prodcode,
-        quantity,
-        is_deleted: false,
-        stamp: stampValue,
-      });
+      const { error: insErr } = await supabaseClient.from('salesdetail').insert(
+        applyStampIfAllowed(
+          { transno: saleRow.transno, prodcode, quantity, is_deleted: false },
+          stampValue
+        )
+      );
       if (insErr) {
         msgEl.style.color = '#FCA5A5';
         msgEl.textContent = insErr.message || 'Failed to add line item.';
@@ -2866,7 +2946,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       msgEl.textContent = `Added ${prodcode} (x${quantity}).`;
       showToast('Line item added.', 'success');
       await loadItems();
-      await renderSalesModule();
+      await renderSalesRows();
     });
   }
 
@@ -2919,13 +2999,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function loadPayments() {
       const { data, error } = await safeSelectTable(supabaseClient, 'payment', (q) =>
-        q.eq('transno', saleRow.transno)
+        q.eq('transno', saleRow.transno).eq('is_deleted', false)
       );
       if (error) {
         listEl.innerHTML = `<p class="ledger-empty-copy">Payment table not configured yet (${escapeHtml(error.message)}).</p>`;
         return;
       }
-      const rows = (data || []).filter((r) => !r.is_deleted);
+      const rows = data || [];
       if (!rows.length) {
         listEl.innerHTML = '<p class="ledger-empty-copy">No payments recorded yet for this transaction.</p>';
         return;
@@ -2970,14 +3050,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!paydate || Number.isNaN(amount) || amount <= 0) return;
 
       const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
-      const { error: pErr } = await supabaseClient.from('payment').insert({
-        transno: saleRow.transno,
-        paydate,
-        amount,
-        method,
-        is_deleted: false,
-        stamp: stampValue,
-      });
+      const { error: pErr } = await supabaseClient.from('payment').insert(
+        applyStampIfAllowed({ transno: saleRow.transno, paydate, amount, method, is_deleted: false }, stampValue)
+      );
       if (pErr) {
         msgEl.style.color = '#FCA5A5';
         msgEl.textContent = pErr.message || 'Failed to record payment.';
@@ -2987,55 +3062,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       msgEl.textContent = `Recorded payment of ${formatPhp(amount)} for ${saleRow.transno}.`;
       showToast('Payment recorded.', 'success');
       await loadPayments();
-      await renderSalesModule();
+      await renderSalesRows();
     });
   }
 
-  async function renderSalesModule() {
+  async function renderSalesRows() {
     const token = nextRenderToken();
-    if (!hasSalesRight('view')) {
-      panelDescription.textContent = 'Access denied: Missing sales.view permission.';
-      tableContainer.innerHTML = '';
-      return;
-    }
+    const wrapEl = document.getElementById('sale-table-wrap');
+    const statusEl = document.getElementById('sale-action-status');
+    if (!wrapEl) return;
 
-    if (!supabaseClient) {
-      panelDescription.textContent = 'Supabase client not initialized.';
-      tableContainer.innerHTML = '';
-      return;
-    }
-
-    const canAdd = hasSalesRight('add');
     const canDelete = hasSalesRight('delete');
     const canRestore = hasSalesRight('restore');
     const showStamp = canViewStampForRole(currentRole);
 
-    panelDescription.textContent = MODULE_CONFIG.sales.desc;
-
-    tableContainer.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
-          <input id="sale-search-input" type="search" value="${escapeHtml(salesState.search)}" placeholder="Search transno, custno, or empno..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
-          <select id="sale-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="active" ${salesState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
-            <option value="deleted" ${salesState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
-            <option value="all" ${salesState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
-          </select>
-        </div>
-        <div style="display:flex;gap:0.5rem;align-items:center;">
-          <span id="sale-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(salesState.lastNotice)}</span>
-          ${
-            canAdd
-              ? '<button type="button" id="sale-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Sale</button>'
-              : ''
-          }
-        </div>
-      </div>
-      <div id="sale-table-wrap"><p class="ledger-empty-copy">Loading sales transactions...</p></div>
-    `;
-
-    const wrapEl = document.getElementById('sale-table-wrap');
-    const statusEl = document.getElementById('sale-action-status');
+    if (statusEl) {
+      statusEl.style.color = '#6EE7B7';
+      statusEl.textContent = salesState.lastNotice;
+    }
 
     let saleQuery = supabaseClient
       .from('sales')
@@ -3051,8 +3095,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const [
       { data: saleData, error: saleErr },
-      { data: detailData },
-      { data: priceData },
+      { data: detailData, error: detailErr },
+      { data: priceData, error: priceErr },
       { data: custData },
       { data: empData },
       { data: prodData },
@@ -3064,7 +3108,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       supabaseClient.from('customer').select('custno, custname, payterm').eq('is_deleted', false).limit(300),
       supabaseClient.from('employee').select('empno, lastname, firstname').eq('is_deleted', false).limit(300),
       supabaseClient.from('product').select('prodcode, description, unit').eq('is_deleted', false).limit(300),
-      safeSelectTable(supabaseClient, 'payment'),
+      safeSelectTable(supabaseClient, 'payment', (q) => q.eq('is_deleted', false)),
     ]);
 
     if (token !== renderToken) return;
@@ -3072,6 +3116,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (saleErr) {
       wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading sales: ${escapeHtml(saleErr.message)}</p>`;
       return;
+    }
+
+    if (detailErr || priceErr) {
+      const msg = detailErr?.message || priceErr?.message;
+      showToast(`Sales ledger query warning: ${msg}`, 'error');
     }
 
     const priceByProdcode = new Map();
@@ -3090,7 +3139,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const paidByTransno = new Map();
     for (const p of payData || []) {
-      if (p.is_deleted) continue;
       const tno = String(p.transno || '');
       const amt = Number(p.amount ?? p.payamt ?? 0);
       if (!Number.isNaN(amt)) {
@@ -3198,18 +3246,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const rowByTransno = new Map((saleData || []).map((r) => [String(r.transno), r]));
 
-    document.getElementById('sale-search-input')?.addEventListener('input', (e) => {
-      salesState.search = e.target.value;
-      renderSalesModule();
-    });
-    document.getElementById('sale-status-filter')?.addEventListener('change', (e) => {
-      salesState.lifecycle = e.target.value;
-      renderSalesModule();
-    });
-    document.getElementById('sale-add-btn')?.addEventListener('click', () => {
-      openNewSaleModal(custData || [], empData || [], prodData || [], priceByProdcode);
-    });
-
     wrapEl.querySelectorAll('.sale-items-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rec = rowByTransno.get(btn.dataset.transno);
@@ -3233,7 +3269,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: delErr } = await supabaseClient
           .from('sales')
-          .update({ is_deleted: true, stamp: stampValue })
+          .update(applyStampIfAllowed({ is_deleted: true }, stampValue))
           .eq('transno', transno);
 
         if (delErr) {
@@ -3245,15 +3281,17 @@ document.addEventListener('DOMContentLoaded', async () => {
           return;
         }
 
-        await supabaseClient
+        const { error: detDelErr } = await supabaseClient
           .from('salesdetail')
-          .update({ is_deleted: true, stamp: stampValue })
+          .update(applyStampIfAllowed({ is_deleted: true }, stampValue))
           .eq('transno', transno);
 
-        salesState.lastNotice = `Soft-deleted sale ${transno}.`;
-        showToast(salesState.lastNotice, 'success');
+        salesState.lastNotice = detDelErr
+          ? `Soft-deleted sale ${transno}, but line-item archive warning: ${detDelErr.message}`
+          : `Soft-deleted sale ${transno}.`;
+        showToast(salesState.lastNotice, detDelErr ? 'error' : 'success');
         await refreshAllKpis();
-        await renderSalesModule();
+        await renderSalesRows();
       });
     });
 
@@ -3263,7 +3301,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const stampValue = `${activeEmail} @ ${new Date().toISOString()}`;
         const { error: resErr } = await supabaseClient
           .from('sales')
-          .update({ is_deleted: false, stamp: stampValue })
+          .update(applyStampIfAllowed({ is_deleted: false }, stampValue))
           .eq('transno', transno);
 
         if (resErr) {
@@ -3275,17 +3313,85 @@ document.addEventListener('DOMContentLoaded', async () => {
           return;
         }
 
-        await supabaseClient
+        const { error: detResErr } = await supabaseClient
           .from('salesdetail')
-          .update({ is_deleted: false, stamp: stampValue })
+          .update(applyStampIfAllowed({ is_deleted: false }, stampValue))
           .eq('transno', transno);
 
-        salesState.lastNotice = `Restored sale ${transno}.`;
-        showToast(salesState.lastNotice, 'success');
+        salesState.lastNotice = detResErr
+          ? `Restored sale ${transno}, but line-item restore warning: ${detResErr.message}`
+          : `Restored sale ${transno}.`;
+        showToast(salesState.lastNotice, detResErr ? 'error' : 'success');
         await refreshAllKpis();
-        await renderSalesModule();
+        await renderSalesRows();
       });
     });
+  }
+
+  async function renderSalesModule() {
+    if (!hasSalesRight('view')) {
+      panelDescription.textContent = 'Access denied: Missing sales.view permission.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    if (!supabaseClient) {
+      panelDescription.textContent = 'Supabase client not initialized.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    const canAdd = hasSalesRight('add');
+    panelDescription.textContent = MODULE_CONFIG.sales.desc;
+
+    tableContainer.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;flex:1 1 360px;">
+          <input id="sale-search-input" type="search" value="${escapeHtml(salesState.search)}" placeholder="Search transno, custno, or empno..." style="min-width:220px;flex:1;padding:0.45rem 0.7rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;" />
+          <select id="sale-status-filter" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="active" ${salesState.lifecycle === 'active' ? 'selected' : ''}>Active Only</option>
+            <option value="deleted" ${salesState.lifecycle === 'deleted' ? 'selected' : ''}>Archived (Deleted)</option>
+            <option value="all" ${salesState.lifecycle === 'all' ? 'selected' : ''}>All Records</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:0.5rem;align-items:center;">
+          <span id="sale-action-status" style="font-size:0.78rem;color:#6EE7B7;">${escapeHtml(salesState.lastNotice)}</span>
+          ${
+            canAdd
+              ? '<button type="button" id="sale-add-btn" style="padding:0.45rem 0.85rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">+ New Sale</button>'
+              : ''
+          }
+        </div>
+      </div>
+      <div id="sale-table-wrap"><p class="ledger-empty-copy">Loading sales transactions...</p></div>
+    `;
+
+    const debouncedSearch = debounce(() => renderSalesRows(), 220);
+    document.getElementById('sale-search-input')?.addEventListener('input', (e) => {
+      salesState.search = e.target.value;
+      debouncedSearch();
+    });
+    document.getElementById('sale-status-filter')?.addEventListener('change', (e) => {
+      salesState.lifecycle = e.target.value;
+      renderSalesRows();
+    });
+    document.getElementById('sale-add-btn')?.addEventListener('click', async () => {
+      const [{ data: custData }, { data: empData }, { data: prodData }, { data: priceData }] = await Promise.all([
+        supabaseClient.from('customer').select('custno, custname, payterm').eq('is_deleted', false).limit(300),
+        supabaseClient.from('employee').select('empno, lastname, firstname').eq('is_deleted', false).limit(300),
+        supabaseClient.from('product').select('prodcode, description, unit').eq('is_deleted', false).limit(300),
+        supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }).limit(1000),
+      ]);
+      const priceByProdcode = new Map();
+      for (const ph of priceData || []) {
+        const code = String(ph.prodcode || '');
+        if (!priceByProdcode.has(code)) priceByProdcode.set(code, []);
+        priceByProdcode.get(code).push(ph);
+      }
+      openNewSaleModal(custData || [], empData || [], prodData || [], priceByProdcode);
+    });
+
+    await renderSalesRows();
   }
 
   // ---------------- REPORTS MODULE (7 BUSINESS REPORTS + PRINT/PDF + AUDIT LOG) ----------------
@@ -3298,84 +3404,38 @@ document.addEventListener('DOMContentLoaded', async () => {
     auditActionFilter: 'ALL',
   };
 
-  async function renderReportsModule() {
+  let latestExportSnapshot = {
+    cols: [],
+    rows: [],
+    reportKey: 'product_master',
+  };
+
+  async function renderReportsOutput() {
     const token = nextRenderToken();
-    if (!supabaseClient) {
-      panelDescription.textContent = 'Supabase client not initialized.';
-      tableContainer.innerHTML = '';
-      return;
-    }
-
-    const isSuperadmin = currentRole === 'superadmin';
-    panelDescription.textContent = MODULE_CONFIG.reports.desc;
-
-    tableContainer.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
-          <select id="rep-type-select" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
-            <option value="product_master" ${reportState.reportKey === 'product_master' ? 'selected' : ''}>1. Product Master List</option>
-            <option value="active_employees" ${reportState.reportKey === 'active_employees' ? 'selected' : ''}>2. Active Employees</option>
-            <option value="all_employees" ${reportState.reportKey === 'all_employees' ? 'selected' : ''}>3. All Employees</option>
-            <option value="employee_job_history" ${reportState.reportKey === 'employee_job_history' ? 'selected' : ''}>4. Employee Job History</option>
-            <option value="top_customers" ${reportState.reportKey === 'top_customers' ? 'selected' : ''}>5. Top Customers</option>
-            <option value="top_products" ${reportState.reportKey === 'top_products' ? 'selected' : ''}>6. Top Products</option>
-            <option value="top_sales" ${reportState.reportKey === 'top_sales' ? 'selected' : ''}>7. Top Sales</option>
-          </select>
-          <input type="date" id="rep-date-from" value="${escapeHtml(reportState.dateFrom)}" title="From Date" style="padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
-          <input type="date" id="rep-date-to" value="${escapeHtml(reportState.dateTo)}" title="To Date" style="padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
-          <input type="number" id="rep-top-n" min="1" max="100" value="${escapeHtml(reportState.topN)}" title="Top N" style="width:74px;padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
-        </div>
-        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
-          <button type="button" id="rep-print-pdf-btn" style="padding:0.45rem 0.8rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">Print / Save PDF</button>
-          <button type="button" id="rep-export-csv-btn" style="padding:0.45rem 0.8rem;border-radius:6px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;font-size:0.8rem;font-weight:500;cursor:pointer;">Export CSV</button>
-        </div>
-      </div>
-      <div id="rep-table-wrap"><p class="ledger-empty-copy">Generating report...</p></div>
-      ${
-        isSuperadmin
-          ? `
-        <div style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid #23252C;">
-          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;justify-content:space-between;margin-bottom:0.75rem;">
-            <h3 style="margin:0;font-size:0.95rem;color:#F9FAFB;">Superadmin Audit Log Viewer</h3>
-            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-              <select id="rep-table-filter" style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;">
-                <option value="ALL" ${reportState.auditTableFilter === 'ALL' ? 'selected' : ''}>All Tables</option>
-                <option value="customer" ${reportState.auditTableFilter === 'customer' ? 'selected' : ''}>customer</option>
-                <option value="product" ${reportState.auditTableFilter === 'product' ? 'selected' : ''}>product</option>
-                <option value="pricehist" ${reportState.auditTableFilter === 'pricehist' ? 'selected' : ''}>pricehist</option>
-                <option value="employee" ${reportState.auditTableFilter === 'employee' ? 'selected' : ''}>employee</option>
-                <option value="sales" ${reportState.auditTableFilter === 'sales' ? 'selected' : ''}>sales</option>
-                <option value="salesdetail" ${reportState.auditTableFilter === 'salesdetail' ? 'selected' : ''}>salesdetail</option>
-                <option value="user_permission" ${reportState.auditTableFilter === 'user_permission' ? 'selected' : ''}>user_permission</option>
-              </select>
-              <select id="rep-action-filter" style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;">
-                <option value="ALL" ${reportState.auditActionFilter === 'ALL' ? 'selected' : ''}>All Actions</option>
-                <option value="ADD" ${reportState.auditActionFilter === 'ADD' ? 'selected' : ''}>ADD</option>
-                <option value="EDIT" ${reportState.auditActionFilter === 'EDIT' ? 'selected' : ''}>EDIT</option>
-                <option value="DELETE" ${reportState.auditActionFilter === 'DELETE' ? 'selected' : ''}>DELETE</option>
-                <option value="RESTORE" ${reportState.auditActionFilter === 'RESTORE' ? 'selected' : ''}>RESTORE</option>
-              </select>
-            </div>
-          </div>
-          <div id="rep-audit-wrap"><p class="ledger-empty-copy">Loading audit entries...</p></div>
-        </div>
-      `
-          : ''
-      }
-    `;
-
     const wrapEl = document.getElementById('rep-table-wrap');
+    const isSuperadmin = currentRole === 'superadmin';
     const topN = Math.max(1, Number(reportState.topN) || 10);
+
+    if (wrapEl) {
+      wrapEl.innerHTML = '<p class="ledger-empty-copy">Generating report...</p>';
+    }
 
     let reportCols = [];
     let reportRows = [];
+    let deniedJobHistory = false;
 
     if (reportState.reportKey === 'product_master') {
-      const [{ data: prods }, { data: prices }] = await Promise.all([
+      const [{ data: prods, error: pErr }, { data: prices, error: phErr }] = await Promise.all([
         supabaseClient.from('product').select('*').eq('is_deleted', false).order('prodcode', { ascending: true }),
         supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
       ]);
       if (token !== renderToken) return;
+      if (pErr || phErr) {
+        if (wrapEl) {
+          wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading product master report: ${escapeHtml((pErr || phErr).message)}</p>`;
+        }
+        return;
+      }
       const pMap = new Map();
       for (const ph of prices || []) {
         if (!pMap.has(String(ph.prodcode))) pMap.set(String(ph.prodcode), []);
@@ -3397,8 +3457,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (reportState.reportKey === 'active_employees') {
         q = q.eq('is_deleted', false);
       }
-      const { data: emps } = await q;
+      const { data: emps, error: eErr } = await q;
       if (token !== renderToken) return;
+      if (eErr) {
+        if (wrapEl) {
+          wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading employee report: ${escapeHtml(eErr.message)}</p>`;
+        }
+        return;
+      }
       reportCols = ['empno', 'lastname', 'firstname', 'gender', 'hiredate', 'sepdate', 'status'];
       reportRows = (emps || []).map((e) => ({
         empno: e.empno,
@@ -3411,14 +3477,28 @@ document.addEventListener('DOMContentLoaded', async () => {
       }));
     } else if (reportState.reportKey === 'employee_job_history') {
       if (!hasJobHistoryRight()) {
-        wrapEl.innerHTML = '<p class="ledger-empty-copy">Access denied: Missing View Job History right.</p>';
+        deniedJobHistory = true;
+        if (wrapEl) {
+          wrapEl.innerHTML = '<p class="ledger-empty-copy">Access denied: Missing View Job History right.</p>';
+        }
       } else {
-        const { data: jh } = await safeSelectTable(supabaseClient, 'jobhistory', (q) => q.order('effdate', { ascending: false }));
+        const { data: jh, error: jhErr } = await safeSelectTable(supabaseClient, 'jobhistory', (q) =>
+          q.eq('is_deleted', false).order('effdate', { ascending: false })
+        );
         if (token !== renderToken) return;
+        if (jhErr) {
+          if (wrapEl) {
+            wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading job history report: ${escapeHtml(jhErr.message)}</p>`;
+          }
+          return;
+        }
         reportCols = ['empno', 'effdate', 'deptcode', 'jobcode', 'salary'];
         reportRows = (jh || [])
-          .filter((r) => !r.is_deleted)
-          .filter((r) => (!reportState.dateFrom || String(r.effdate || '') >= reportState.dateFrom) && (!reportState.dateTo || String(r.effdate || '') <= reportState.dateTo))
+          .filter(
+            (r) =>
+              (!reportState.dateFrom || String(r.effdate || '') >= reportState.dateFrom) &&
+              (!reportState.dateTo || String(r.effdate || '') <= reportState.dateTo)
+          )
           .map((r) => ({
             empno: r.empno,
             effdate: r.effdate || '',
@@ -3428,15 +3508,26 @@ document.addEventListener('DOMContentLoaded', async () => {
           }));
       }
     } else {
-      const [{ data: salesRows }, { data: detailRows }, { data: priceRows }, { data: custRows }, { data: prodRows }] =
-        await Promise.all([
-          supabaseClient.from('sales').select('*').eq('is_deleted', false),
-          supabaseClient.from('salesdetail').select('*').eq('is_deleted', false),
-          supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
-          supabaseClient.from('customer').select('custno, custname'),
-          supabaseClient.from('product').select('prodcode, description'),
-        ]);
+      const [
+        { data: salesRows, error: sErr },
+        { data: detailRows, error: sdErr },
+        { data: priceRows },
+        { data: custRows },
+        { data: prodRows },
+      ] = await Promise.all([
+        supabaseClient.from('sales').select('*').eq('is_deleted', false),
+        supabaseClient.from('salesdetail').select('*').eq('is_deleted', false),
+        supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
+        supabaseClient.from('customer').select('custno, custname'),
+        supabaseClient.from('product').select('prodcode, description'),
+      ]);
       if (token !== renderToken) return;
+      if (sErr || sdErr) {
+        if (wrapEl) {
+          wrapEl.innerHTML = `<p class="ledger-empty-copy">Error loading sales report data: ${escapeHtml((sErr || sdErr).message)}</p>`;
+        }
+        return;
+      }
 
       const filteredSales = (salesRows || []).filter((s) => {
         const dt = String(s.salesdate || '');
@@ -3526,49 +3617,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    if (wrapEl && !(reportState.reportKey === 'employee_job_history' && !hasJobHistoryRight())) {
-      renderTable(wrapEl, reportRows, reportCols, currentRole);
-    }
+    const isTopReport = ['top_customers', 'top_products', 'top_sales'].includes(reportState.reportKey);
+    latestExportSnapshot = {
+      cols: deniedJobHistory ? [] : reportCols,
+      rows: deniedJobHistory ? [] : reportRows,
+      reportKey: reportState.reportKey,
+    };
 
-    document.getElementById('rep-type-select')?.addEventListener('change', (e) => {
-      reportState.reportKey = e.target.value;
-      renderReportsModule();
-    });
-    document.getElementById('rep-date-from')?.addEventListener('change', (e) => {
-      reportState.dateFrom = e.target.value;
-      renderReportsModule();
-    });
-    document.getElementById('rep-date-to')?.addEventListener('change', (e) => {
-      reportState.dateTo = e.target.value;
-      renderReportsModule();
-    });
-    document.getElementById('rep-top-n')?.addEventListener('change', (e) => {
-      reportState.topN = Math.max(1, Number(e.target.value) || 10);
-      renderReportsModule();
-    });
-    document.getElementById('rep-print-pdf-btn')?.addEventListener('click', () => {
-      window.print();
-    });
-    document.getElementById('rep-export-csv-btn')?.addEventListener('click', () => {
-      if (!reportRows.length) {
-        showToast('No report rows to export.', 'error');
-        return;
-      }
-      const csvLines = [
-        reportCols.join(','),
-        ...reportRows.map((r) =>
-          reportCols.map((c) => `"${String(r[c] ?? '').replaceAll('"', '""')}"`).join(',')
-        ),
-      ];
-      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${reportState.reportKey}-${todayIsoDate()}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      showToast('Report CSV exported.', 'success');
-    });
+    if (wrapEl && !deniedJobHistory) {
+      renderTable(wrapEl, reportRows, reportCols, currentRole, isTopReport ? topN : 50);
+    }
 
     if (isSuperadmin) {
       const auditWrap = document.getElementById('rep-audit-wrap');
@@ -3588,16 +3646,128 @@ document.addEventListener('DOMContentLoaded', async () => {
           renderTable(auditWrap, aData || [], MODULE_CONFIG.reports.columns, currentRole);
         }
       }
+    }
+  }
 
+  async function renderReportsModule() {
+    if (!supabaseClient) {
+      panelDescription.textContent = 'Supabase client not initialized.';
+      tableContainer.innerHTML = '';
+      return;
+    }
+
+    const isSuperadmin = currentRole === 'superadmin';
+    panelDescription.textContent = MODULE_CONFIG.reports.desc;
+
+    tableContainer.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
+          <select id="rep-type-select" style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.82rem;">
+            <option value="product_master" ${reportState.reportKey === 'product_master' ? 'selected' : ''}>1. Product Master List</option>
+            <option value="active_employees" ${reportState.reportKey === 'active_employees' ? 'selected' : ''}>2. Active Employees</option>
+            <option value="all_employees" ${reportState.reportKey === 'all_employees' ? 'selected' : ''}>3. All Employees</option>
+            <option value="employee_job_history" ${reportState.reportKey === 'employee_job_history' ? 'selected' : ''}>4. Employee Job History</option>
+            <option value="top_customers" ${reportState.reportKey === 'top_customers' ? 'selected' : ''}>5. Top Customers</option>
+            <option value="top_products" ${reportState.reportKey === 'top_products' ? 'selected' : ''}>6. Top Products</option>
+            <option value="top_sales" ${reportState.reportKey === 'top_sales' ? 'selected' : ''}>7. Top Sales</option>
+          </select>
+          <input type="date" id="rep-date-from" value="${escapeHtml(reportState.dateFrom)}" title="From Date" style="padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
+          <input type="date" id="rep-date-to" value="${escapeHtml(reportState.dateTo)}" title="To Date" style="padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
+          <input type="number" id="rep-top-n" min="1" max="100" value="${escapeHtml(reportState.topN)}" title="Top N" style="width:74px;padding:0.42rem 0.55rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;" />
+        </div>
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+          <button type="button" id="rep-print-pdf-btn" style="padding:0.45rem 0.8rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.8rem;font-weight:500;cursor:pointer;">Print / Save PDF</button>
+          <button type="button" id="rep-export-csv-btn" style="padding:0.45rem 0.8rem;border-radius:6px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;font-size:0.8rem;font-weight:500;cursor:pointer;">Export CSV</button>
+        </div>
+      </div>
+      <div id="rep-table-wrap"><p class="ledger-empty-copy">Generating report...</p></div>
+      ${
+        isSuperadmin
+          ? `
+        <div style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid #23252C;">
+          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;justify-content:space-between;margin-bottom:0.75rem;">
+            <h3 style="margin:0;font-size:0.95rem;color:#F9FAFB;">Superadmin Audit Log Viewer</h3>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <select id="rep-table-filter" style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;">
+                <option value="ALL" ${reportState.auditTableFilter === 'ALL' ? 'selected' : ''}>All Tables</option>
+                <option value="customer" ${reportState.auditTableFilter === 'customer' ? 'selected' : ''}>customer</option>
+                <option value="product" ${reportState.auditTableFilter === 'product' ? 'selected' : ''}>product</option>
+                <option value="pricehist" ${reportState.auditTableFilter === 'pricehist' ? 'selected' : ''}>pricehist</option>
+                <option value="employee" ${reportState.auditTableFilter === 'employee' ? 'selected' : ''}>employee</option>
+                <option value="sales" ${reportState.auditTableFilter === 'sales' ? 'selected' : ''}>sales</option>
+                <option value="salesdetail" ${reportState.auditTableFilter === 'salesdetail' ? 'selected' : ''}>salesdetail</option>
+                <option value="user_permission" ${reportState.auditTableFilter === 'user_permission' ? 'selected' : ''}>user_permission</option>
+              </select>
+              <select id="rep-action-filter" style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid #2A2D37;background:#0F1117;color:#F3F4F6;font-size:0.8rem;">
+                <option value="ALL" ${reportState.auditActionFilter === 'ALL' ? 'selected' : ''}>All Actions</option>
+                <option value="ADD" ${reportState.auditActionFilter === 'ADD' ? 'selected' : ''}>ADD</option>
+                <option value="EDIT" ${reportState.auditActionFilter === 'EDIT' ? 'selected' : ''}>EDIT</option>
+                <option value="DELETE" ${reportState.auditActionFilter === 'DELETE' ? 'selected' : ''}>DELETE</option>
+                <option value="RESTORE" ${reportState.auditActionFilter === 'RESTORE' ? 'selected' : ''}>RESTORE</option>
+              </select>
+            </div>
+          </div>
+          <div id="rep-audit-wrap"><p class="ledger-empty-copy">Loading audit entries...</p></div>
+        </div>
+      `
+          : ''
+      }
+    `;
+
+    document.getElementById('rep-type-select')?.addEventListener('change', (e) => {
+      reportState.reportKey = e.target.value;
+      renderReportsOutput();
+    });
+    document.getElementById('rep-date-from')?.addEventListener('change', (e) => {
+      reportState.dateFrom = e.target.value;
+      renderReportsOutput();
+    });
+    document.getElementById('rep-date-to')?.addEventListener('change', (e) => {
+      reportState.dateTo = e.target.value;
+      renderReportsOutput();
+    });
+    document.getElementById('rep-top-n')?.addEventListener('change', (e) => {
+      reportState.topN = Math.max(1, Math.min(100, Number(e.target.value) || 10));
+      e.target.value = String(reportState.topN);
+      renderReportsOutput();
+    });
+    document.getElementById('rep-print-pdf-btn')?.addEventListener('click', () => {
+      window.print();
+    });
+    document.getElementById('rep-export-csv-btn')?.addEventListener('click', () => {
+      const { cols, rows, reportKey } = latestExportSnapshot;
+      if (!rows.length) {
+        showToast('No report rows to export.', 'error');
+        return;
+      }
+      const csvLines = [
+        cols.join(','),
+        ...rows.map((r) =>
+          cols.map((c) => `"${String(r[c] ?? '').replaceAll('"', '""')}"`).join(',')
+        ),
+      ];
+      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${reportKey}-${todayIsoDate()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Report CSV exported.', 'success');
+    });
+
+    if (isSuperadmin) {
       document.getElementById('rep-table-filter')?.addEventListener('change', (e) => {
         reportState.auditTableFilter = e.target.value;
-        renderReportsModule();
+        renderReportsOutput();
       });
       document.getElementById('rep-action-filter')?.addEventListener('change', (e) => {
         reportState.auditActionFilter = e.target.value;
-        renderReportsModule();
+        renderReportsOutput();
       });
     }
+
+    await renderReportsOutput();
   }
 
   // ---------------- RIGHTS & USER MANAGEMENT ----------------
