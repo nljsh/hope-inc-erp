@@ -153,8 +153,15 @@
       function applyPanelAndKpiVisibility(moduleName) {
         const activeModule = (moduleName || getActiveModuleName() || 'overview').trim().toLowerCase();
         const isOverview = activeModule === 'overview';
+        const isUsersTab = activeModule === 'users';
         const role = resolveCurrentRole();
         const canViewAudit = role === 'superadmin';
+        const canAccessUsersTab =
+          isUsersTab &&
+          (role === 'superadmin' ||
+            role === 'admin' ||
+            (Array.isArray(window.currentUser?.allowedModules) &&
+              window.currentUser.allowedModules.includes('users')));
 
         if (kpiGrid) {
           kpiGrid.dataset.activeKpi = activeModule;
@@ -170,7 +177,9 @@
 
         const showPanel = isOverview
           ? canViewAudit
-          : isModuleAllowed(activeModule);
+          : isUsersTab
+            ? canAccessUsersTab
+            : isModuleAllowed(activeModule);
 
         if (auditPanel) {
           auditPanel.hidden = !showPanel;
