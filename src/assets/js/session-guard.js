@@ -67,6 +67,12 @@ function escapeHtml(value) {
     .replaceAll('"', '&quot;');
 }
 
+function sanitizeCsvCell(value) {
+  const str = String(value ?? '');
+  const safeStr = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safeStr.replaceAll('"', '""')}"`;
+}
+
 function normalizeRole(role) {
   return String(role || 'user').trim().toLowerCase();
 }
@@ -284,20 +290,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const hasCustomerRight = (action) => hasModuleRight(['customers', 'customer'], action);
   const hasProductRight = (action) => hasModuleRight(['products', 'product'], action);
-  const hasPriceRight = (action) => hasModuleRight(['prices', 'price', 'products', 'product'], action);
+  const hasPriceRight = (action) => hasModuleRight(['prices', 'price'], action);
   const hasEmployeeRight = (action) => hasModuleRight(['employees', 'employee', 'hr'], action);
   const hasJobHistoryRight = () =>
     hasExplicitOrGrantedRight([
+      'jobhistory.view',
+      'jobhistory.add',
+      'jobhistory.edit',
+      'jobhistory.delete',
+      'jobhistory.*',
       'hr.view_job_history',
       'employees.view_job_history',
       'employee.view_job_history',
       'hr.job_history.view',
-      'hr.view',
-      'employees.view',
-      'hr.*',
-      'employees.*',
     ]);
   const hasSalesRight = (action) => hasModuleRight(['sales', 'sale'], action);
+  const hasPaymentRight = (action) => hasModuleRight(['payments', 'payment'], action);
 
   window.currentUser = {
     email: activeEmail,
@@ -1479,7 +1487,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function openEmployeeJobHistoryModal(empRow, deptList, jobList) {
     const canViewJh = hasJobHistoryRight();
-    const canEditJh = hasEmployeeRight('edit') || hasEmployeeRight('add');
+    const canEditJh =
+      canViewJh &&
+      (hasExplicitOrGrantedRight(['jobhistory.add', 'jobhistory.edit', 'jobhistory.delete', 'jobhistory.*']) ||
+        hasEmployeeRight('edit') ||
+        hasEmployeeRight('add'));
 
     document.getElementById('jobhistory-modal-overlay')?.remove();
 
@@ -1529,7 +1541,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (!canViewJh) {
       bodyEl.innerHTML =
-        '<p class="ledger-empty-copy">Job history and salary details are restricted (missing View Job History right).</p>';
+        '<p class="ledger-empty-copy">Job history and salary details are restricted (missing jobhistory.view right).</p>';
       return;
     }
 
@@ -2715,7 +2727,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const { error: detErr } = await supabaseClient.from('salesdetail').insert(detailPayloads);
       if (detErr) {
-        // Attempt best-effort header cleanup when detail insert fails without a server RPC
         await supabaseClient.from('sales').delete().eq('transno', transno);
         msgEl.style.color = '#FCA5A5';
         msgEl.textContent = detErr.message || 'Failed to save line items; rolled back sale header.';
@@ -2951,6 +2962,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function openPaymentBalanceModal(saleRow, saleTotal, paidTotal) {
+    const canViewPayments = hasPaymentRight('view');
+    const canAddPayment = hasPaymentRight('add') && !saleRow.is_deleted;
+
+    if (!canViewPayments && !canAddPayment) {
+      showToast('Access denied: Missing payments permission.', 'error');
+      return;
+    }
+
     document.getElementById('payment-modal-overlay')?.remove();
     const balance = Math.max(0, Number(saleTotal || 0) - Number(paidTotal || 0));
 
@@ -2967,27 +2986,41 @@ document.addEventListener('DOMContentLoaded', async () => {
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.85rem;">
         <div>
           <h3 style="margin:0;font-size:1.05rem;">Payments & Balance — ${escapeHtml(saleRow.transno)}</h3>
-          <p style="margin:0.2rem 0 0;font-size:0.78rem;color:#9CA3AF;">Customer: ${escapeHtml(saleRow.custno || '—')} · Total: ${escapeHtml(formatPhp(saleTotal))} · Paid: ${escapeHtml(formatPhp(paidTotal))} · Balance: <strong style="color:#FBBF24;">${escapeHtml(formatPhp(balance))}</strong></p>
+          <p style="margin:0.2rem 0 0;font-size:0.78rem;color:#9CA3AF;">Customer: ${escapeHtml(saleRow.custno || '—')} · Total: ${escapeHtml(formatPhp(saleTotal))}${
+            canViewPayments
+              ? ` · Paid: ${escapeHtml(formatPhp(paidTotal))} · Balance: <strong style="color:#FBBF24;">${escapeHtml(formatPhp(balance))}</strong>`
+              : ''
+          }</p>
         </div>
         <button type="button" id="pay-close" style="background:none;border:1px solid #374151;color:#E5E7EB;border-radius:6px;padding:0.25rem 0.6rem;cursor:pointer;">✕</button>
       </div>
-      <form id="pay-add-form" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:0.5rem;align-items:end;background:#0F1117;border:1px solid #23252C;border-radius:8px;padding:0.7rem;margin-bottom:0.85rem;">
-        <div>
-          <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Payment Date</label>
-          <input type="date" id="pay-date" required value="${todayIsoDate()}" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
-        </div>
-        <div>
-          <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Amount (PHP)</label>
-          <input type="number" step="0.01" min="0.01" id="pay-amount" required value="${balance > 0 ? balance.toFixed(2) : ''}" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
-        </div>
-        <div>
-          <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Method / Ref</label>
-          <input type="text" id="pay-method" placeholder="Cash / Bank" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
-        </div>
-        <button type="submit" style="padding:0.42rem 0.7rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.78rem;font-weight:500;cursor:pointer;">+ Pay</button>
-      </form>
+      ${
+        canAddPayment
+          ? `
+        <form id="pay-add-form" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:0.5rem;align-items:end;background:#0F1117;border:1px solid #23252C;border-radius:8px;padding:0.7rem;margin-bottom:0.85rem;">
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Payment Date</label>
+            <input type="date" id="pay-date" required value="${todayIsoDate()}" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Amount (PHP)</label>
+            <input type="number" step="0.01" min="0.01" id="pay-amount" required value="${balance > 0 ? balance.toFixed(2) : ''}" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:0.72rem;color:#9CA3AF;margin-bottom:0.2rem;">Method / Ref</label>
+            <input type="text" id="pay-method" placeholder="Cash / Bank" style="width:100%;box-sizing:border-box;padding:0.38rem 0.5rem;border-radius:6px;border:1px solid #2D323E;background:#14161C;color:#F9FAFB;font-size:0.78rem;" />
+          </div>
+          <button type="submit" style="padding:0.42rem 0.7rem;border-radius:6px;border:1px solid #059669;background:#064E3B;color:#A7F3D0;font-size:0.78rem;font-weight:500;cursor:pointer;">+ Pay</button>
+        </form>
+      `
+          : ''
+      }
       <div id="pay-msg" style="font-size:0.8rem;min-height:18px;margin-bottom:0.4rem;color:#6EE7B7;"></div>
-      <div id="pay-list"><p class="ledger-empty-copy">Loading payment history...</p></div>
+      <div id="pay-list">${
+        canViewPayments
+          ? '<p class="ledger-empty-copy">Loading payment history...</p>'
+          : '<p class="ledger-empty-copy">Payment history is hidden (missing payments.view permission).</p>'
+      }</div>
     `;
 
     overlay.appendChild(modal);
@@ -2998,6 +3031,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const listEl = modal.querySelector('#pay-list');
 
     async function loadPayments() {
+      if (!canViewPayments) return;
       const { data, error } = await safeSelectTable(supabaseClient, 'payment', (q) =>
         q.eq('transno', saleRow.transno).eq('is_deleted', false)
       );
@@ -3044,6 +3078,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     modal.querySelector('#pay-add-form')?.addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      if (!canAddPayment) {
+        msgEl.style.color = '#FCA5A5';
+        msgEl.textContent = 'Access denied: Missing payments.add permission.';
+        return;
+      }
       const paydate = modal.querySelector('#pay-date').value;
       const amount = Number(modal.querySelector('#pay-amount').value);
       const method = modal.querySelector('#pay-method').value.trim() || null;
@@ -3074,6 +3113,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const canDelete = hasSalesRight('delete');
     const canRestore = hasSalesRight('restore');
+    const canViewPrice = hasPriceRight('view');
+    const canViewPayments = hasPaymentRight('view');
+    const canAddPayments = hasPaymentRight('add');
+    const canAccessPayments = canViewPayments || canAddPayments;
     const showStamp = canViewStampForRole(currentRole);
 
     if (statusEl) {
@@ -3097,18 +3140,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       { data: saleData, error: saleErr },
       { data: detailData, error: detailErr },
       { data: priceData, error: priceErr },
-      { data: custData },
-      { data: empData },
-      { data: prodData },
       { data: payData },
     ] = await Promise.all([
       saleQuery,
       supabaseClient.from('salesdetail').select('*').eq('is_deleted', false).limit(1000),
-      supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }).limit(1000),
-      supabaseClient.from('customer').select('custno, custname, payterm').eq('is_deleted', false).limit(300),
-      supabaseClient.from('employee').select('empno, lastname, firstname').eq('is_deleted', false).limit(300),
-      supabaseClient.from('product').select('prodcode, description, unit').eq('is_deleted', false).limit(300),
-      safeSelectTable(supabaseClient, 'payment', (q) => q.eq('is_deleted', false)),
+      canViewPrice
+        ? supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }).limit(1000)
+        : Promise.resolve({ data: [], error: null }),
+      canViewPayments
+        ? safeSelectTable(supabaseClient, 'payment', (q) => q.eq('is_deleted', false))
+        : Promise.resolve({ data: [] }),
     ]);
 
     if (token !== renderToken) return;
@@ -3164,8 +3205,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       'CUSTNO',
       'EMPNO',
       'ITEMS',
-      'TOTAL (PHP)',
-      'BALANCE',
+      ...(canViewPrice ? ['TOTAL (PHP)'] : []),
+      ...(canAccessPayments ? ['BALANCE'] : []),
       'STATUS',
       ...(showStamp ? ['STAMP'] : []),
       'ACTIONS',
@@ -3185,10 +3226,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const items = detailsByTransno.get(tno) || [];
         let saleTotal = 0;
         for (const it of items) {
-          const unitPrice = getPriceForProductOnDate(
-            priceByProdcode.get(String(it.prodcode || '')) || [],
-            row.salesdate
-          );
+          const unitPrice = canViewPrice
+            ? getPriceForProductOnDate(priceByProdcode.get(String(it.prodcode || '')) || [], row.salesdate)
+            : null;
           if (unitPrice !== null) saleTotal += Number(it.quantity || 0) * unitPrice;
         }
         const paidTotal = paidByTransno.get(tno) || 0;
@@ -3201,8 +3241,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const actionButtons = [
           `<button type="button" class="sale-items-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #3B82F6;background:#172554;color:#BFDBFE;cursor:pointer;">Items</button>`,
-          `<button type="button" class="sale-pay-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #047857;background:#064E3B;color:#A7F3D0;cursor:pointer;">Pay / Bal</button>`,
         ];
+        if (canAccessPayments) {
+          actionButtons.push(
+            `<button type="button" class="sale-pay-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #047857;background:#064E3B;color:#A7F3D0;cursor:pointer;">Pay / Bal</button>`
+          );
+        }
         if (canDelete && !isDeleted) {
           actionButtons.push(
             `<button type="button" class="sale-delete-btn" data-transno="${escapeHtml(tno)}" style="padding:0.25rem 0.5rem;font-size:0.74rem;border-radius:5px;border:1px solid #7F1D1D;background:#2A1215;color:#FCA5A5;cursor:pointer;">Delete</button>`
@@ -3221,8 +3265,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.custno || '')}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(row.empno || '')}</td>
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${escapeHtml(items.length)}</td>
-            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#A7F3D0;font-weight:500;">${escapeHtml(formatPhp(saleTotal))}</td>
-            <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:${balance > 0 ? '#FBBF24' : '#9CA3AF'};">${escapeHtml(formatPhp(balance))}</td>
+            ${
+              canViewPrice
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#A7F3D0;font-weight:500;">${escapeHtml(formatPhp(saleTotal))}</td>`
+                : ''
+            }
+            ${
+              canAccessPayments
+                ? `<td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:${canViewPayments && balance > 0 ? '#FBBF24' : '#9CA3AF'};">${escapeHtml(canViewPayments ? formatPhp(balance) : '—')}</td>`
+                : ''
+            }
             <td style="padding:0.55rem 0.75rem;border-bottom:1px solid #181A20;font-size:0.82rem;color:#E5E7EB;">${statusBadge}</td>
             ${
               showStamp
@@ -3247,14 +3299,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     const rowByTransno = new Map((saleData || []).map((r) => [String(r.transno), r]));
 
     wrapEl.querySelectorAll('.sale-items-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const rec = rowByTransno.get(btn.dataset.transno);
-        if (rec) openSaleDetailsModal(rec, priceByProdcode, prodData || []);
+        if (!rec) return;
+        const [{ data: prodData }, { data: freshPriceData }] = await Promise.all([
+          supabaseClient.from('product').select('prodcode, description, unit').eq('is_deleted', false).limit(300),
+          canViewPrice
+            ? supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }).limit(1000)
+            : Promise.resolve({ data: [] }),
+        ]);
+        const freshPriceMap = new Map();
+        for (const ph of freshPriceData || []) {
+          const code = String(ph.prodcode || '');
+          if (!freshPriceMap.has(code)) freshPriceMap.set(code, []);
+          freshPriceMap.get(code).push(ph);
+        }
+        openSaleDetailsModal(rec, freshPriceMap, prodData || []);
       });
     });
 
     wrapEl.querySelectorAll('.sale-pay-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (!canAccessPayments) {
+          showToast('Access denied: Missing payments permission.', 'error');
+          return;
+        }
         const tno = btn.dataset.transno;
         const rec = rowByTransno.get(tno);
         const amounts = totalsAndPaidByTransno.get(tno) || { saleTotal: 0, paidTotal: 0 };
@@ -3342,6 +3411,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const canAdd = hasSalesRight('add');
+    const canViewPrice = hasPriceRight('view');
     panelDescription.textContent = MODULE_CONFIG.sales.desc;
 
     tableContainer.innerHTML = `
@@ -3380,7 +3450,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         supabaseClient.from('customer').select('custno, custname, payterm').eq('is_deleted', false).limit(300),
         supabaseClient.from('employee').select('empno, lastname, firstname').eq('is_deleted', false).limit(300),
         supabaseClient.from('product').select('prodcode, description, unit').eq('is_deleted', false).limit(300),
-        supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }).limit(1000),
+        canViewPrice
+          ? supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }).limit(1000)
+          : Promise.resolve({ data: [] }),
       ]);
       const priceByProdcode = new Map();
       for (const ph of priceData || []) {
@@ -3427,7 +3499,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (reportState.reportKey === 'product_master') {
       const [{ data: prods, error: pErr }, { data: prices, error: phErr }] = await Promise.all([
         supabaseClient.from('product').select('*').eq('is_deleted', false).order('prodcode', { ascending: true }),
-        supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
+        hasPriceRight('view')
+          ? supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false })
+          : Promise.resolve({ data: [], error: null }),
       ]);
       if (token !== renderToken) return;
       if (pErr || phErr) {
@@ -3443,7 +3517,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       reportCols = ['prodcode', 'description', 'unit', 'current_price', 'effdate'];
       reportRows = (prods || []).map((p) => {
-        const cur = resolveCurrentPriceEntry(pMap.get(String(p.prodcode)) || []);
+        const cur = hasPriceRight('view') ? resolveCurrentPriceEntry(pMap.get(String(p.prodcode)) || []) : null;
         return {
           prodcode: p.prodcode,
           description: p.description || '',
@@ -3479,7 +3553,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!hasJobHistoryRight()) {
         deniedJobHistory = true;
         if (wrapEl) {
-          wrapEl.innerHTML = '<p class="ledger-empty-copy">Access denied: Missing View Job History right.</p>';
+          wrapEl.innerHTML = '<p class="ledger-empty-copy">Access denied: Missing jobhistory.view right.</p>';
         }
       } else {
         const { data: jh, error: jhErr } = await safeSelectTable(supabaseClient, 'jobhistory', (q) =>
@@ -3517,7 +3591,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       ] = await Promise.all([
         supabaseClient.from('sales').select('*').eq('is_deleted', false),
         supabaseClient.from('salesdetail').select('*').eq('is_deleted', false),
-        supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false }),
+        hasPriceRight('view')
+          ? supabaseClient.from('pricehist').select('*').eq('is_deleted', false).order('effdate', { ascending: false })
+          : Promise.resolve({ data: [] }),
         supabaseClient.from('customer').select('custno, custname'),
         supabaseClient.from('product').select('prodcode, description'),
       ]);
@@ -3741,10 +3817,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       const csvLines = [
-        cols.join(','),
-        ...rows.map((r) =>
-          cols.map((c) => `"${String(r[c] ?? '').replaceAll('"', '""')}"`).join(',')
-        ),
+        cols.map((c) => sanitizeCsvCell(c)).join(','),
+        ...rows.map((r) => cols.map((c) => sanitizeCsvCell(r[c])).join(',')),
       ];
       const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -4095,115 +4169,118 @@ document.addEventListener('DOMContentLoaded', async () => {
           body: JSON.stringify({ full_name: updatedName.trim() }),
         });
         const d = await r.json();
-        if (!r.ok || !d.ok) return setUmMsg(d.error || 'Edit failed.', true);
+        if (!r.ok || !d.ok) return setUmMsg(d.error || 'Name update failed.', true);
         await renderUserManagement();
-        setUmMsg('User updated.');
+        setUmMsg('Operator name updated.');
       });
     });
 
+    const userById = new Map(users.map((u) => [String(u.user_id), u]));
     tableContainer.querySelectorAll('.um-rights-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const r = await fetch(`/api/admin/users/${btn.dataset.id}/rights`, {
+        const targetUser = userById.get(String(btn.dataset.id));
+        if (!targetUser) return;
+        const r = await fetch(`/api/admin/users/${targetUser.user_id}/rights`, {
           headers: { 'x-actor-email': activeEmail },
         });
         const d = await r.json();
-        if (!r.ok || !d.ok) return setUmMsg(d.error || 'Could not open rights dialog.', true);
-        openRightsDialog(d.user, d.rights, d.modules || catalog);
+        if (!r.ok || !d.ok) return setUmMsg(d.error || 'Unable to load rights.', true);
+        openRightsDialog(targetUser, d.rights || [], d.catalog || catalog);
       });
     });
   }
 
-  async function loadModuleRows(moduleKey) {
-    const cfg = MODULE_CONFIG[moduleKey] || MODULE_CONFIG.overview;
-    if (moduleTitle) moduleTitle.innerHTML = cfg.title;
-    if (panelHeading) panelHeading.textContent = cfg.panel;
-    if (panelTag) panelTag.textContent = cfg.tag;
-    if (panelDescription) panelDescription.textContent = cfg.desc;
+  async function renderModule(moduleKey) {
+    const token = nextRenderToken();
+    const key = MODULE_CONFIG[moduleKey] ? moduleKey : 'overview';
+    const cfg = MODULE_CONFIG[key];
 
-    if (moduleKey === 'users') {
+    if (key !== 'overview' && key !== 'reports' && !permState.allowedModules.includes(key)) {
+      moduleTitle.innerHTML = MODULE_CONFIG.overview.title;
+      panelHeading.textContent = MODULE_CONFIG.overview.panel;
+      panelTag.textContent = MODULE_CONFIG.overview.tag;
+      panelDescription.textContent = `Access to "${key}" is not granted for your account. Showing Executive Overview.`;
+      await renderModule('overview');
+      return;
+    }
+
+    moduleTitle.innerHTML = cfg.title;
+    panelHeading.textContent = cfg.panel;
+    panelTag.textContent = cfg.tag;
+    panelDescription.textContent = cfg.desc;
+
+    allNavButtons.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.module === key);
+    });
+
+    if (key === 'users') {
       await renderUserManagement();
       return;
     }
-    if (moduleKey === 'customers') {
+
+    if (key === 'customers') {
       await renderCustomerModule();
       return;
     }
-    if (moduleKey === 'products') {
+
+    if (key === 'products') {
       await renderProductModule();
       return;
     }
-    if (moduleKey === 'employees') {
+
+    if (key === 'employees') {
       await renderEmployeeModule();
       return;
     }
-    if (moduleKey === 'sales') {
+
+    if (key === 'sales') {
       await renderSalesModule();
       return;
     }
-    if (moduleKey === 'reports') {
+
+    if (key === 'reports') {
       await renderReportsModule();
       return;
     }
 
-    if (moduleKey === 'overview' && currentRole !== 'superadmin') {
-      if (panelHeading) panelHeading.textContent = 'Workspace Summary';
-      if (panelTag) panelTag.textContent = 'WORKSPACE_VIEW';
-      if (panelDescription) panelDescription.textContent = 'Select a permitted module from the sidebar to view active records.';
-      tableContainer.innerHTML = '';
+    if (!supabaseClient || !cfg.source) {
+      tableContainer.innerHTML = '<p class="ledger-empty-copy">No data source configured for this view.</p>';
       return;
     }
 
-    if (!supabaseClient) {
-      if (panelDescription) panelDescription.textContent = `${cfg.desc} (Supabase client not initialized.)`;
-      tableContainer.innerHTML = '';
-      return;
-    }
+    const { data, error } = await supabaseClient
+      .from(cfg.source)
+      .select('*')
+      .order('action_at', { ascending: false })
+      .limit(25);
 
-    const token = nextRenderToken();
-    tableContainer.innerHTML = '<p class="ledger-empty-copy">Querying Supabase PostgreSQL...</p>';
-    let q = supabaseClient.from(cfg.source).select('*').limit(25);
-    if (cfg.source === 'audit_log') {
-      q = q.order('action_at', { ascending: false });
-    }
-    const { data, error } = await q;
     if (token !== renderToken) return;
 
     if (error) {
-      if (panelDescription) panelDescription.textContent = `${cfg.desc} Note: ${error.message}`;
-      tableContainer.innerHTML = '';
+      tableContainer.innerHTML = `<p class="ledger-empty-copy">Unable to load ${escapeHtml(cfg.source)}: ${escapeHtml(error.message)}</p>`;
       return;
     }
 
-    if (panelDescription) panelDescription.textContent = cfg.desc;
-    renderTable(tableContainer, data, cfg.columns, currentRole);
+    renderTable(tableContainer, data || [], cfg.columns, currentRole);
   }
 
-  await refreshAllKpis();
-  await loadModuleRows('overview');
-
-  Array.from(document.querySelectorAll('.sidebar-link')).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const key = btn.dataset.module;
-      const cfg = MODULE_CONFIG[key] || MODULE_CONFIG.overview;
-
-      Array.from(document.querySelectorAll('.sidebar-link')).forEach((b) =>
-        b.classList.toggle('active', b === btn)
-      );
-      if (moduleTitle) moduleTitle.innerHTML = cfg.title;
-      if (panelHeading) panelHeading.textContent = cfg.panel;
-      if (panelTag) panelTag.textContent = cfg.tag;
-      if (panelDescription) panelDescription.textContent = cfg.desc;
-      window.dispatchEvent(new CustomEvent('hope:module-changed', { detail: { module: key } }));
-      await loadModuleRows(key);
+  allNavButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mod = btn.dataset.module;
+      if (mod) renderModule(mod);
     });
   });
 
-  if (signoutBtn) {
-    signoutBtn.addEventListener('click', async () => {
-      if (supabaseClient) {
-        await supabaseClient.auth.signOut();
-      }
-      window.location.href = '../../index.html';
-    });
-  }
+  signoutBtn?.addEventListener('click', async () => {
+    if (supabaseClient) {
+      await supabaseClient.auth.signOut();
+    }
+    try {
+      sessionStorage.removeItem('role_code');
+    } catch (_) {}
+    window.location.href = '../../index.html';
+  });
+
+  await refreshAllKpis();
+  await renderModule('overview');
 });
